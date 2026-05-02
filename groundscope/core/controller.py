@@ -18,14 +18,14 @@ from matplotlib.figure import Figure
 from numpy.typing import NDArray
 from PIL import Image
 
-from coffeegrindsize.analysis.clustering import quick_cluster
-from coffeegrindsize.analysis.geometry import smooth
-from coffeegrindsize.analysis.simulation import attainable_mass_simulate, ey_simulate
-from coffeegrindsize.analysis.statistics import ParticleStatistics, compute_particle_statistics
-from coffeegrindsize.analysis.threshold import threshold_image_data
-from coffeegrindsize.config import default_binsize, default_log_binsize, nsmooth
-from coffeegrindsize.utils import lighter
+from groundscope.analysis.clustering import quick_cluster
+from groundscope.analysis.geometry import smooth
+from groundscope.analysis.simulation import attainable_mass_simulate, ey_simulate
+from groundscope.analysis.statistics import ParticleStatistics, compute_particle_statistics
+from groundscope.analysis.threshold import threshold_image_data
+from groundscope.config import default_binsize, default_log_binsize, nsmooth
 from groundscope.core.state import AnalysisParams, AnalysisState
+from groundscope.utils import lighter
 
 StatusCallback = Callable[[str], None]
 

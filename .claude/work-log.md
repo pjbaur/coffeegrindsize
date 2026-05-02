@@ -1357,3 +1357,145 @@ Plan `GROUNDSCOPE_PLAN.md` Phase F commit step.
 
 ### Plan Tracking
 - `GROUNDSCOPE_PLAN.md` Phase F F6 commit step complete.
+
+---
+
+[2026-05-02 11:58] - Session Start: Caveman Mode
+
+### Context
+Session start protocol. User invoked caveman communication mode before next planned work.
+
+### Actions Taken
+- Read last work-log entries in `.claude/work-log.md`.
+- Checked `GROUNDSCOPE_PLAN.md` current scope.
+- Confirmed Phase F is complete and committed.
+
+### Decisions
+- Use caveman full mode for responses until user requests normal mode.
+- Current plan alignment: next planned work is `GROUNDSCOPE_PLAN.md` Phase G.
+
+### Issues / Blockers
+- None.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Await user direction or start Phase G if requested.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase G steps G1-G9 remain open; no plan step changed.
+
+---
+
+[2026-05-02 11:59] - Groundscope Phase G Start
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase G. Rename to Groundscope, remove old tkinter paths, update docs/metadata, verify, commit, and tag.
+
+### Actions Taken
+- Confirmed Phase F is complete and committed.
+- Read Phase G steps G1-G9.
+- Checked current git status.
+- Started parallel subagent split for Phase G.
+
+### Decisions
+- Use subagents for import mapping and doc/branding edits while main thread handles package move and integration.
+- Treat G8 `.app` packaging as best-effort; if stale tracked app bundle is too large/risky, document follow-up.
+
+### Issues / Blockers
+- Existing unrelated untracked `CoffeeGrindSize20260502.png` remains untouched.
+
+### Status
+🔄 In Progress
+
+### Next Steps
+- Move reusable modules into `groundscope/`.
+- Update imports, tests, pyproject, docs, old tkinter paths, packaging config.
+- Run verification, mark G1-G9, commit, tag.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase G steps G1-G9 in progress.
+
+---
+
+[2026-05-02 12:15] - Groundscope Phase G Complete
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase G. Rename to Groundscope, remove old tkinter code, update docs/metadata, add packaging config, verify, commit, and tag.
+
+### Actions Taken
+- Renamed project metadata in `pyproject.toml`:
+  - `name = "groundscope"`
+  - `version = "2.0.0"`
+  - Added script entry `groundscope = "groundscope.qt.app:main"`
+  - Removed `sv-ttk`
+  - Added `pyinstaller` to dev dependencies
+- Moved stable modules into `groundscope/`:
+  - `groundscope/analysis/`
+  - `groundscope/io/`
+  - `groundscope/config.py`
+  - `groundscope/models.py`
+  - `groundscope/utils.py`
+- Deleted legacy `coffeegrindsize/` package, including `coffeegrindsize/ui/app.py`.
+- Kept `coffeegrindsize.py` as a compatibility shim to launch Groundscope.
+- Updated imports in app and tests from `coffeegrindsize.*` to `groundscope.*`.
+- Reworked tests that depended on the deleted tkinter GUI fixture to call core helpers/controller APIs directly.
+- Added About menu/dialog in `groundscope/qt/main_window.py` preserving attribution: "Originally by Jonathan Gagné, MIT 2018."
+- Updated `README.md`, `README.txt`, `CLAUDE.md`, and `IMPLEMENTATION_PLAN.md`.
+- Added PyInstaller config in `packaging/groundscope.spec`.
+- Updated `uv.lock`.
+- Marked `GROUNDSCOPE_PLAN.md` Phase G steps G1-G9 complete.
+- Logged test updates in `.claude/test-change-log.md`.
+- Verification:
+  - `uv run --extra dev ruff check .` passed.
+  - `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -v --tb=short` passed: 98 passed, 1 existing runtime warning.
+  - `git diff --check` passed.
+  - `uv run --extra dev pyinstaller --version` passed: 6.20.0.
+  - Offscreen Qt visual pass saved `/tmp/groundscope-phase-g.png` at 1400×900; title is Groundscope, layout has sidebar/center/right metrics, Help/About menu present.
+
+### Decisions
+- Kept root `coffeegrindsize.py` compatibility shim so old launch path still redirects to Groundscope.
+- Left ignored/untracked old `App/` directory in place because it is not tracked; source-controlled replacement is `packaging/groundscope.spec`.
+- Converted tests away from tkinter wrappers rather than preserving a fake GUI fixture, because Phase G explicitly removes tkinter paths.
+
+### Issues / Blockers
+- Existing unrelated untracked `CoffeeGrindSize20260502.png` remains untouched.
+- Existing warning remains in `tests/core/test_controller.py::test_compute_statistics_returns_finite`: divide by zero in legacy statistics quality calculation.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Commit Phase G.
+- Tag the completed cutover.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase G steps G1-G9 marked complete.
+
+---
+
+[2026-05-02 12:33] - Groundscope Phase G Commit and Tag
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase G G9. Commit and tag completed cutover.
+
+### Actions Taken
+- Created commit with message `Implement Groundscope Phase G`.
+- Created tag `v2.0.0`.
+
+### Decisions
+- Used version tag `v2.0.0` to match `pyproject.toml` version `2.0.0`.
+
+### Issues / Blockers
+- Initial tag creation needed escalation because the sandbox could not create `.git/refs/tags/v2.0.0.lock`.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Amend commit to include this final work-log entry.
+- Move `v2.0.0` tag to amended commit.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase G G9 commit/tag step complete.

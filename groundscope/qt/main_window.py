@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QMainWindow,
+    QMessageBox,
     QSplitter,
     QToolBar,
     QVBoxLayout,
@@ -40,12 +41,19 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Groundscope")
         self.resize(1400, 900)
         self.setAcceptDrops(True)
+        self._build_menus()
         self._build_toolbar()
         self._build_central()
         self._build_statusbar()
         self._connect_controller()
         self._refresh_sidebar()
         self.controller.emit_state_changed()
+
+    def _build_menus(self) -> None:
+        help_menu = self.menuBar().addMenu("&Help")
+        about_action = QAction("&About Groundscope", self)
+        about_action.triggered.connect(self._show_about)
+        help_menu.addAction(about_action)
 
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("Main", self)
@@ -188,6 +196,13 @@ class MainWindow(QMainWindow):
 
     def _show_error(self, message: str) -> None:
         self.statusBar().showMessage(message)
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About Groundscope",
+            "Groundscope\n\nCoffee grind particle-size analysis.\n\nOriginally by Jonathan Gagné, MIT 2018.",
+        )
 
     def _reference_line_selected(self, _start, _end) -> None:  # noqa: ANN001
         self.image_viewer.set_mode(ViewerMode.IDLE)

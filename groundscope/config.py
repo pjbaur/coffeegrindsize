@@ -1,37 +1,56 @@
-"""Groundscope-specific configuration.
-
-Re-exports the legacy ``coffeegrindsize.config`` constants and adds new
-constants used by the modern UI: distribution tag thresholds, quality-score
-weights, etc. Defaults are sourced from coffee-prep literature and are
-tunable.
-"""
+"""Groundscope configuration constants."""
 
 from __future__ import annotations
 
-from coffeegrindsize.config import (
-    coffee_cell_size,
-    def_display_advanced_options,
-    def_expert_mode,
-    def_max_cluster_axis,
-    def_max_x_axis,
-    def_maxcost,
-    def_min_roundness,
-    def_min_surface,
-    def_min_x_axis,
-    def_output_dir,
-    def_pixel_scale,
-    def_reference_threshold,
-    def_session_name,
-    def_threshold,
-    default_binsize,
-    default_log_binsize,
-    histogram_image_display_name,
-    nsmooth,
-    original_image_display_name,
-    outlines_image_display_name,
-    reference_objects_dict,
-    threshold_image_display_name,
-)
+import os
+import time
+
+def_display_advanced_options = False
+def_expert_mode = False
+
+# Threshold to select reference dark pixel.
+def_reference_threshold = 0.4
+nsmooth = 3
+
+def_maxcost = 0.35
+def_threshold = 58.8
+def_pixel_scale = None
+def_max_cluster_axis = 100
+def_min_surface = 5
+def_min_roundness = 0
+
+def_min_x_axis = 0.01
+def_max_x_axis = 10
+
+coffee_cell_size = 20.0
+def_session_name = "PSD_" + time.strftime("%Y%m%d_%Hh%Mm%Ss")
+
+original_image_display_name = "Original"
+threshold_image_display_name = "Thresholded"
+outlines_image_display_name = "Cluster Outlines"
+histogram_image_display_name = "Histograms"
+
+default_log_binsize = 0.05
+default_binsize = 0.1
+
+reference_objects_dict = {
+    "Custom": None,
+    "Canadian Quarter": 23.81,
+    "Canadian Dollar": 26.5,
+    "Canadian Dime": 18.03,
+    "Canadian Two Dollars": 28.0,
+    "Canadian Five Cents": 21.3,
+    "US Quarter": 24.26,
+    "US Dollar": 26.92,
+    "US Dime": 17.91,
+    "US Penny": 19.05,
+    "2 Euros": 25.75,
+    "1 Euro": 23.25,
+    "50 Euro Cents": 24.25,
+    "20 Euro Cents": 22.25,
+}
+
+def_output_dir = os.path.expanduser("~")
 
 # ---------------------------------------------------------------------------
 # Distribution tags — qualitative D50 buckets shown next to the diameter card

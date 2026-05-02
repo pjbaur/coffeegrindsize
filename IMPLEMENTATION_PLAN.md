@@ -1,12 +1,20 @@
-# Coffeegrindsize Modernization — Development Plan
+# Groundscope Modernization — Development Plan
 
 ## Context
 
-The coffeegrindsize application is a desktop tool for analyzing coffee grind particle sizes from images. It lives in a single 3,222-line monolithic Python file (`coffeegrindsize.py`) with one god-class (`coffeegrindsize_GUI`, 62 methods). It has zero tests, no CI/CD, no `.gitignore`, no `pyproject.toml`, and targets Python 3.7 (EOL June 2023). The goal is to modernize it incrementally — tests first, then cleanup, restructuring, and infrastructure — without breaking its scientific accuracy.
+Groundscope is a Qt desktop app for analyzing coffee grind particle sizes from images. It detects particles, measures sizes, stores grinder/burr/run history, and produces PSD histograms and distribution metrics.
 
-**Key constraint:** All methods live on the GUI class, requiring a tkinter root to instantiate. Testing strategy must work around this.
+This plan records the legacy Coffee Grind Size Analyzer modernization path that led to Groundscope. Active branding/cutover work now lives in `GROUNDSCOPE_PLAN.md` Phase G.
 
-**Critical file:** `/private/tmp/gt-lab/coffee-grind-size-myfork/coffeegrindsize.py`
+**Originally by:** Jonathan Gagné, MIT 2018
+
+**Current target:** Python 3.10+ with PySide6.
+
+**Current app package:** `groundscope/`
+
+**Qt entry point:** `groundscope.qt.app:main`
+
+**Legacy context:** The original app lived in a monolithic `coffeegrindsize.py` tkinter file. Behavior was locked down with tests before extraction and Qt modernization.
 
 ---
 
@@ -46,8 +54,8 @@ htmlcov/
 ### 0.3 [x] Create `pyproject.toml`
 ```toml
 [project]
-name = "coffeegrindsize"
-version = "1.1.0"
+name = "groundscope"
+version = "2.0.0"
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
@@ -109,13 +117,11 @@ tests/
 
 | Fixture | Scope | Purpose |
 |---------|-------|---------|
-| `tk_root` | session | Hidden `Tk()` root via `withdraw()`. Yields root, destroys on teardown. On headless CI: requires `xvfb`. |
-| `gui` | function | Fresh `coffeegrindsize_GUI(tk_root)` per test. Prevents state leakage. |
 | `synthetic_white_image` | function | 100×100 all-white PIL Image (RGB 255,255,255) |
 | `synthetic_image_with_dark_circle` | function | 100×100 white image, dark circle (blue=20) radius 10 at (50,50). Returns `(image, center, radius)`. |
 | `synthetic_two_circles_image` | function | 100×100 white, two dark circles radius 5 at (25,25) and (75,75). |
 | `sample_cluster_data` | function | Dict with 10 pre-built particles: `surfaces`, `long_axes`, `short_axes`, `roundness`, `volumes`, `pixel_scale=10.0` |
-| `sample_csv_content` | function | CSV string matching `save_data()` output format |
+| `sample_csv_content` | function | CSV string matching `groundscope.io.csv_io` cluster output |
 
 ---
 
@@ -251,7 +257,7 @@ No GUI needed — test module-level constants directly.
 ### 1j. [x] Phase 1 Verification
 ```
 pytest -v --tb=short          # All tests pass
-pytest --cov=coffeegrindsize  # Coverage reported for all tested functions
+pytest --cov=groundscope      # Coverage reported for all tested functions
 ```
 
 ---
@@ -267,7 +273,7 @@ pytest --cov=coffeegrindsize  # Coverage reported for all tested functions
 - Line 666: `subMenu.add_command(label="Python Debugger...", command=self.pdb_call)` → delete
 - Lines 1669–1670: `pdb_call` method → delete
 
-**Verify:** `grep -n "pdb" coffeegrindsize.py` → empty
+**Verify:** debug hooks removed before Qt cutover.
 
 ### 2.2 [x] Fix bare `except:` clauses (8 occurrences)
 All follow the pattern `try: float(var.get()) except: return`. Replace each with `except (ValueError, TypeError):`.
@@ -293,7 +299,7 @@ Replace lines 3216–3221 (`while True: try: root.mainloop() ...`) with plain `r
 Line 2742: `weights /= np.nansum(weights)` → `weights = weights / np.nansum(weights)`. Update the Phase 1 test to assert weights are NOT mutated.
 
 ### 2.6 [x] Add ruff linting
-Run `ruff check coffeegrindsize.py`, fix non-behavioral issues only (unused imports, trailing whitespace). Add `.pre-commit-config.yaml` with ruff.
+Run `ruff check .`, fix non-behavioral issues only (unused imports, trailing whitespace). Add `.pre-commit-config.yaml` with ruff.
 
 ---
 
@@ -303,11 +309,11 @@ Run `ruff check coffeegrindsize.py`, fix non-behavioral issues only (unused impo
 
 **Status:** ✅ Completed on 2026-05-01.
 
-Implemented package layout, extracted config/models/analysis/io/utils modules, moved the GUI into `coffeegrindsize/ui/app.py`, and kept `coffeegrindsize.py` as a compatibility shim. Verification: `uv run --extra dev ruff check coffeegrindsize coffeegrindsize.py` and `uv run --extra dev pytest` both pass.
+Implemented package layout, extracted config/models/analysis/io/utils modules, then Phase G moved stable modules into `groundscope/` and kept `coffeegrindsize.py` as a compatibility shim. Verification: `uv run --extra dev ruff check .` and `uv run --extra dev pytest` both pass.
 
 ### Target package layout
 ```
-coffeegrindsize/
+groundscope/
 ├── __init__.py
 ├── __main__.py              # Entry point
 ├── config.py                # Constants, defaults, reference_objects_dict
@@ -344,7 +350,7 @@ coffeegrindsize/
 9. [x] `utils.py` — `lighter()`.
 10. [x] `ui/` — GUI class stays mostly intact, delegates to analysis modules. Last priority.
 
-Keep `coffeegrindsize.py` as a thin shim that imports and launches the package.
+Keep `coffeegrindsize.py` as a thin shim that imports and launches Groundscope.
 
 ### Per-extraction pattern
 1. [x] Create new module with extracted function(s) (remove `self` param)
@@ -388,13 +394,13 @@ Add `App/` to `.gitignore`. Built artifacts should come from CI.
 **Depends on:** Phase 1.
 
 ### 5.1 [x] GitHub Actions workflow — `.github/workflows/ci.yml`
-- Matrix: Python 3.10, 3.11, 3.12 on Ubuntu (macOS deferred — tkinter on GH macOS runners is brittle; revisit once Ubuntu leg is stable)
+- Matrix: Python 3.10, 3.11, 3.12 on Ubuntu.
 - Linux: `sudo apt-get install -y xvfb`, run tests with `xvfb-run -a`
 - Steps: checkout → install xvfb → setup-uv → `uv python install` → `uv sync --extra dev` → `uv run ruff check .` → `xvfb-run -a uv run pytest -v --cov`
 - **Note:** `uv sync` substituted for `pip install -e ".[dev]"` to match local dev (`uv.lock` is checked in). Concurrency group cancels superseded PR runs. Coverage XML uploaded as artifact from the 3.12 leg only.
 
 ### 5.2 [x] Coverage configuration
-In `pyproject.toml`: `fail_under = 60`. Coverage scope is restricted to `coffeegrindsize` excluding `coffeegrindsize/ui/*` and `coffeegrindsize/__main__.py` (GUI code requires a live tkinter session and is unsuitable for unit tests). Baseline cov on the included modules is 89.81%, leaving ~30-point headroom above the gate.
+In `pyproject.toml`: `fail_under = 60`. Coverage scope is restricted to `groundscope`; `groundscope/__main__.py` is omitted because it is only an entrypoint. Baseline cov has ~30-point headroom above the gate.
 
 ---
 
@@ -402,10 +408,7 @@ In `pyproject.toml`: `fail_under = 60`. Coverage scope is restricted to `coffeeg
 
 **Depends on:** Phases 2–3.
 
-**Recommendation:** Start with `sv_ttk` for an immediate visual refresh (1 day).
-
-- [x] Add `sv_ttk` to runtime dependencies and apply `sv_ttk.set_theme("light")` at startup.
-- [x] Replace `tkinter.*` widgets with `ttk.*` equivalents.
+**Status:** Superseded by Groundscope Qt rewrite. The `sv_ttk` dependency and legacy tkinter UI were removed in Phase G.
 
 Future option: web-based UI (Streamlit/Gradio) reusing extracted analysis modules.
 

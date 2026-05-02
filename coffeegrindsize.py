@@ -1,7 +1,7 @@
-"""Compatibility shim for the Coffee Grind Size Analyzer package."""
+"""Compatibility shim for Groundscope."""
 
-from coffeegrindsize import *  # noqa: F403
-from coffeegrindsize.ui.app import main
+from groundscope import *  # noqa: F403
+from groundscope.qt.app import main
 
 if __name__ == "__main__":
     main()

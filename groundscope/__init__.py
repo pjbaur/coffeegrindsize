@@ -1,6 +1,53 @@
-"""Groundscope — modern UI + headless analysis core for coffee grind PSD.
+"""Groundscope Qt app and headless analysis core for coffee grind PSD."""
 
-This package is being built up incrementally. During the migration phase it
-re-exports stable analysis primitives from the legacy ``coffeegrindsize``
-package while we move them over.
-"""
+from groundscope.config import (
+    coffee_cell_size,
+    def_display_advanced_options,
+    def_expert_mode,
+    def_max_cluster_axis,
+    def_max_x_axis,
+    def_maxcost,
+    def_min_roundness,
+    def_min_surface,
+    def_min_x_axis,
+    def_output_dir,
+    def_pixel_scale,
+    def_reference_threshold,
+    def_session_name,
+    def_threshold,
+    default_binsize,
+    default_log_binsize,
+    histogram_image_display_name,
+    nsmooth,
+    original_image_display_name,
+    outlines_image_display_name,
+    reference_objects_dict,
+    threshold_image_display_name,
+)
+from groundscope.models import Comparison
+
+__all__ = [
+    "Comparison",
+    "coffee_cell_size",
+    "def_display_advanced_options",
+    "def_expert_mode",
+    "def_max_cluster_axis",
+    "def_max_x_axis",
+    "def_maxcost",
+    "def_min_roundness",
+    "def_min_surface",
+    "def_min_x_axis",
+    "def_output_dir",
+    "def_pixel_scale",
+    "def_reference_threshold",
+    "def_session_name",
+    "def_threshold",
+    "default_binsize",
+    "default_log_binsize",
+    "histogram_image_display_name",
+    "nsmooth",
+    "original_image_display_name",
+    "outlines_image_display_name",
+    "reference_objects_dict",
+    "threshold_image_display_name",
+]

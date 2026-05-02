@@ -115,15 +115,15 @@ Full collections feature wired end-to-end.
 
 Rename to Groundscope, delete old tkinter code, polish.
 
-- [ ] **G1** `pyproject.toml` — `name = "groundscope"`, entry `groundscope = "groundscope.qt.app:main"`, version bump
-- [ ] **G2** Move `coffeegrindsize/{analysis,io,config,utils,models}` → `groundscope/`
-- [ ] **G3** Delete `coffeegrindsize/ui/app.py` and tkinter-only paths
-- [ ] **G4** Drop `sv-ttk` dep
-- [ ] **G5** Update `tests/conftest.py` + remaining tests to import from `groundscope.*`
-- [ ] **G6** Update window title, About dialog (preserve "Originally by Jonathan Gagné, MIT 2018"), README, `CLAUDE.md`, `IMPLEMENTATION_PLAN.md`
-- [ ] **G7** Manual visual pass against mockup screenshot
-- [ ] **G8** macOS `.app` packaging — replace stale `App/` with PyInstaller spec or `briefcase` config _(optional; flag as follow-up if time-boxed)_
-- [ ] **G9** Run tests, log, commit Phase G, tag
+- [x] **G1** `pyproject.toml` — `name = "groundscope"`, entry `groundscope = "groundscope.qt.app:main"`, version bump
+- [x] **G2** Move `coffeegrindsize/{analysis,io,config,utils,models}` → `groundscope/`
+- [x] **G3** Delete `coffeegrindsize/ui/app.py` and tkinter-only paths
+- [x] **G4** Drop `sv-ttk` dep
+- [x] **G5** Update `tests/conftest.py` + remaining tests to import from `groundscope.*`
+- [x] **G6** Update window title, About dialog (preserve "Originally by Jonathan Gagné, MIT 2018"), README, `CLAUDE.md`, `IMPLEMENTATION_PLAN.md`
+- [x] **G7** Manual visual pass against mockup screenshot
+- [x] **G8** macOS `.app` packaging — replace stale `App/` with PyInstaller spec or `briefcase` config _(optional; flag as follow-up if time-boxed)_
+- [x] **G9** Run tests, log, commit Phase G, tag
 
 ---
 
@@ -140,14 +140,14 @@ Rename to Groundscope, delete old tkinter code, polish.
 
 ## Reusable Existing Functions (no rewrite)
 
-- `coffeegrindsize.analysis.threshold_image_data` — blue-channel thresholding
-- `coffeegrindsize.analysis.quick_cluster` — particle clustering
-- `coffeegrindsize.analysis.compute_particle_statistics` — base stats (extend in `core/metrics.py`, do not duplicate)
-- `coffeegrindsize.analysis.points_along_polygon` — region boundary
-- `coffeegrindsize.analysis.attainable_mass_simulate`, `ey_simulate` — extraction physics
-- `coffeegrindsize.io.csv_io.build_clusters_dataframe`, `build_stats_dataframe`, `load_clusters_dataframe` — CSV I/O
-- `coffeegrindsize.utils.lighter` — color helper for histogram error bars
-- `coffeegrindsize.config.*` — defaults
+- `groundscope.analysis.threshold_image_data` — blue-channel thresholding
+- `groundscope.analysis.quick_cluster` — particle clustering
+- `groundscope.analysis.compute_particle_statistics` — base stats (extend in `core/metrics.py`, do not duplicate)
+- `groundscope.analysis.points_along_polygon` — region boundary
+- `groundscope.analysis.attainable_mass_simulate`, `ey_simulate` — extraction physics
+- `groundscope.io.csv_io.build_clusters_dataframe`, `build_stats_dataframe`, `load_clusters_dataframe` — CSV I/O
+- `groundscope.utils.lighter` — color helper for histogram error bars
+- `groundscope.config.*` — defaults
 - Existing matplotlib `psd_hist_from_data` logic (lines 2300–2522) — extract verbatim into `controller.build_histogram_figure` in Phase E
 
 ---

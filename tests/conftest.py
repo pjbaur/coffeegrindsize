@@ -1,27 +1,6 @@
-from tkinter import Tk
-
 import numpy as np
 import pytest
 from PIL import Image
-
-
-@pytest.fixture(scope="session")
-def tk_root():
-    root = Tk()
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
-@pytest.fixture()
-def gui(tk_root):
-    from coffeegrindsize import coffeegrindsize_GUI
-
-    instance = coffeegrindsize_GUI(tk_root)
-    yield instance
-    instance.nclusters = None
-    instance.cluster_data = None
-    instance.mask_threshold = None
 
 
 @pytest.fixture()

@@ -1,4 +1,4 @@
-"""Data models for Coffee Grind Size Analyzer."""
+"""Small compatibility data models for Groundscope."""
 
 
 class Comparison:

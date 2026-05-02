@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from coffeegrindsize.analysis.simulation import attainable_mass_simulate
-from coffeegrindsize.config import coffee_cell_size
+from groundscope.analysis.simulation import attainable_mass_simulate
+from groundscope.config import coffee_cell_size
 
 
 @dataclass(frozen=True)

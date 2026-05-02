@@ -4,7 +4,7 @@ import numpy as np
 from matplotlib import path
 from PIL import Image
 
-from coffeegrindsize.analysis.geometry import points_along_polygon
+from groundscope.analysis.geometry import points_along_polygon
 
 
 def threshold_image_data(img_source, threshold, polygon_alpha=None, polygon_beta=None):

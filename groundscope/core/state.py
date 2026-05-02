@@ -16,7 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from coffeegrindsize.config import (
+from groundscope.config import (
     def_max_cluster_axis,
     def_maxcost,
     def_min_roundness,

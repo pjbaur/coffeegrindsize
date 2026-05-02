@@ -13,10 +13,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from groundscope.core.metrics import compute_distribution_metrics
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.widgets.histogram_panel import HistogramPanel
 from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
-from groundscope.qt.widgets.metric_card import MetricCard
+from groundscope.qt.widgets.metric_card import DiameterCard, ParticlesCard, QualityCard, UniformityCard
 from groundscope.qt.widgets.sidebar import Sidebar
 from groundscope.qt.widgets.step_panel import StepPanel
 from groundscope.qt.widgets.stepper import StepperBar
@@ -85,10 +86,18 @@ class MainWindow(QMainWindow):
         right.setMinimumWidth(280)
         right.setMaximumWidth(360)
         right_layout = QVBoxLayout(right)
-        right_layout.addWidget(MetricCard("Average Diameter (D50)", "—", "—"))
-        right_layout.addWidget(MetricCard("Uniformity (Span)", "—", "—"))
-        right_layout.addWidget(MetricCard("Particles Detected", "—", ""))
-        right_layout.addWidget(MetricCard("Quality Score", "—", "—"))
+        self.diameter_card = DiameterCard()
+        self.uniformity_card = UniformityCard()
+        self.particles_card = ParticlesCard()
+        self.quality_card = QualityCard()
+        self.metric_cards = [
+            self.diameter_card,
+            self.uniformity_card,
+            self.particles_card,
+            self.quality_card,
+        ]
+        for card in self.metric_cards:
+            right_layout.addWidget(card)
         right_layout.addStretch()
         splitter.addWidget(right)
 
@@ -107,8 +116,14 @@ class MainWindow(QMainWindow):
         self.controller.state_changed.connect(self.stepper.update_from_state)
         self.controller.state_changed.connect(self.step_panel.update_from_state)
         self.controller.state_changed.connect(self.image_viewer.update_from_state)
+        self.controller.state_changed.connect(self._update_metrics)
+        self.controller.state_changed.connect(self.histogram.update_from_state)
+        self.controller.statistics_changed.connect(self._update_metrics)
+        self.controller.statistics_changed.connect(self.histogram.update_from_state)
         self.controller.status_changed.connect(self.statusBar().showMessage)
         self.controller.error_occurred.connect(self._show_error)
+        self.histogram.status_requested.connect(self.statusBar().showMessage)
+        self.histogram.error_requested.connect(self._show_error)
         self.step_panel.image_selected.connect(self._load_image_path)
         self.step_panel.mode_requested.connect(self.image_viewer.set_mode)
         self.image_viewer.region_polygon_selected.connect(self.controller.set_region_polygon)
@@ -148,3 +163,11 @@ class MainWindow(QMainWindow):
     def _reference_line_selected(self, _start, _end) -> None:  # noqa: ANN001
         self.image_viewer.set_mode(ViewerMode.IDLE)
         self.statusBar().showMessage("Reference line selected")
+
+    def _update_metrics(self, state) -> None:  # noqa: ANN001
+        try:
+            metrics = compute_distribution_metrics(state)
+        except ValueError:
+            metrics = None
+        for card in self.metric_cards:
+            card.update_from_metrics(metrics)

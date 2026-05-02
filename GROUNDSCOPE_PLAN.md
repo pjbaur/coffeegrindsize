@@ -87,14 +87,14 @@ Center column functional. Image loads, displays, zooms, pans, draws overlays.
 
 Right column + bottom histogram populated from controller.
 
-- [ ] **E1** `groundscope/qt/widgets/metric_card.py` — base `MetricCard`; subclasses `DiameterCard`, `UniformityCard`, `ParticlesCard`, `QualityCard`
-- [ ] **E2** `groundscope/qt/widgets/quality_gauge.py` — `QWidget` `paintEvent` arc 0–100%, accent brown over divider track, centered score + tag
-- [ ] **E3** `groundscope/qt/widgets/histogram_panel.py` — embeds `FigureCanvasQTAgg`, `QTabBar` Histogram/Cumulative, download-PNG button
-- [ ] **E4** Move histogram-figure logic from legacy `create_histogram` into `controller.build_histogram_figure(state, options)`
-- [ ] **E5** Cumulative tab — step plot of `np.cumsum(weights) / sum(weights)` vs diameter
-- [ ] **E6** Wire `controller.statistics_changed` → cards + histogram refresh
-- [ ] **E7** Tests: gauge render smoke; metrics already covered by core tests
-- [ ] **E8** Run tests, log, commit Phase E
+- [x] **E1** `groundscope/qt/widgets/metric_card.py` — base `MetricCard`; subclasses `DiameterCard`, `UniformityCard`, `ParticlesCard`, `QualityCard`
+- [x] **E2** `groundscope/qt/widgets/quality_gauge.py` — `QWidget` `paintEvent` arc 0–100%, accent brown over divider track, centered score + tag
+- [x] **E3** `groundscope/qt/widgets/histogram_panel.py` — embeds `FigureCanvasQTAgg`, `QTabBar` Histogram/Cumulative, download-PNG button
+- [x] **E4** Move histogram-figure logic from legacy `create_histogram` into `controller.build_histogram_figure(state, options)`
+- [x] **E5** Cumulative tab — step plot of `np.cumsum(weights) / sum(weights)` vs diameter
+- [x] **E6** Wire `controller.statistics_changed` → cards + histogram refresh
+- [x] **E7** Tests: gauge render smoke; metrics already covered by core tests
+- [x] **E8** Run tests, log, commit Phase E
 
 ---
 

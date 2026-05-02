@@ -10,17 +10,21 @@ pass.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from matplotlib.figure import Figure
 from numpy.typing import NDArray
 from PIL import Image
 
 from coffeegrindsize.analysis.clustering import quick_cluster
 from coffeegrindsize.analysis.geometry import smooth
+from coffeegrindsize.analysis.simulation import attainable_mass_simulate, ey_simulate
 from coffeegrindsize.analysis.statistics import ParticleStatistics, compute_particle_statistics
 from coffeegrindsize.analysis.threshold import threshold_image_data
-from coffeegrindsize.config import nsmooth
+from coffeegrindsize.config import default_binsize, default_log_binsize, nsmooth
+from coffeegrindsize.utils import lighter
 from groundscope.core.state import AnalysisParams, AnalysisState
 
 StatusCallback = Callable[[str], None]
@@ -28,6 +32,24 @@ StatusCallback = Callable[[str], None]
 
 class ControllerError(RuntimeError):
     """Raised when the pipeline cannot proceed (bad input, missing prerequisites)."""
+
+
+@dataclass(frozen=True)
+class HistogramOptions:
+    """Options for building PSD histogram figures."""
+
+    histogram_type: str = "Mass vs Diameter"
+    label: str = "Current Data"
+    color: tuple[int, int, int] = (147, 36, 30)
+    x_log: bool = True
+    x_axis_auto: bool = True
+    xmin: float | None = None
+    xmax: float | None = None
+    nbins_auto: bool = True
+    nbins: int = 10
+    cumulative: bool = False
+    figsize: tuple[float, float] = (7.0, 2.35)
+    dpi: int = 120
 
 
 class AnalysisController:
@@ -408,3 +430,241 @@ class AnalysisController:
             st.clusters_volume,
             float(st.params.pixel_scale),
         )
+
+    # ------------------------------------------------------------------
+    # Step: histogram
+    # ------------------------------------------------------------------
+    def build_histogram_figure(self, options: HistogramOptions | None = None) -> Figure:
+        return build_histogram_figure(self.state, options)
+
+
+def build_histogram_figure(state: AnalysisState, options: HistogramOptions | None = None) -> Figure:
+    """Build a matplotlib Figure for the current particle-size distribution."""
+    opts = options or HistogramOptions()
+    data, weights, xlabel, ylabel, default_bin_inflate = _histogram_data(state, opts)
+
+    fig = Figure(figsize=opts.figsize, dpi=opts.dpi, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111)
+
+    finite = np.isfinite(data) & np.isfinite(weights)
+    data = data[finite]
+    weights = weights[finite]
+    total_weight = float(np.nansum(weights))
+    if data.size == 0 or total_weight <= 0:
+        _style_histogram_axes(ax, xlabel, ylabel, opts)
+        ax.text(0.5, 0.5, "No particle data", ha="center", va="center", transform=ax.transAxes, color="#6F665D")
+        fig.tight_layout()
+        return fig
+
+    if opts.cumulative:
+        _plot_cumulative(ax, data, weights, opts)
+        ax.set_ylabel("Cumulative Fraction")
+    else:
+        bins = _histogram_bins(data, opts, default_bin_inflate)
+        _plot_histogram(ax, data, weights, bins, opts)
+        ax.set_ylabel(ylabel)
+
+    _style_histogram_axes(ax, xlabel, ax.get_ylabel(), opts)
+    ax.legend(loc="upper right", frameon=False)
+    fig.tight_layout()
+    return fig
+
+
+def _histogram_data(
+    state: AnalysisState,
+    options: HistogramOptions,
+) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]], str, str, float]:
+    if state.nclusters is None:
+        raise ControllerError("Particles not detected")
+    if state.params.pixel_scale is None:
+        raise ControllerError("Pixel scale not set")
+    if (
+        state.clusters_long_axis is None
+        or state.clusters_short_axis is None
+        or state.clusters_surface is None
+        or state.clusters_volume is None
+    ):
+        raise ControllerError("Cluster arrays missing")
+
+    pixel_scale = float(state.params.pixel_scale)
+    hist_type = options.histogram_type
+    default_bin_inflate = 1.0
+
+    data: NDArray[np.floating[Any]] | None = None
+    xlabel: str | None = None
+    if "vs Diameter" in hist_type:
+        data = 2 * np.sqrt(state.clusters_long_axis * state.clusters_short_axis) / pixel_scale
+        xlabel = "Particle Diameter (mm)"
+    if "vs Surface" in hist_type:
+        data = state.clusters_surface / pixel_scale**2
+        xlabel = "Particle Surface (mm$^2$)"
+    if "vs Volume" in hist_type:
+        data = state.clusters_volume / pixel_scale**3
+        xlabel = "Particle Volume (mm$^3$)"
+    if "Extraction Yield Distribution" in hist_type:
+        data = ey_simulate(state.clusters_surface / pixel_scale**2) * 100
+        xlabel = "Extraction Yield (%)"
+        default_bin_inflate = 8.0 if not options.x_log else 4.0
+    if data is None or xlabel is None:
+        raise ValueError("The histogram option " + hist_type + " was not recognized properly")
+
+    weights: NDArray[np.floating[Any]] | None = None
+    ylabel: str | None = None
+    if "Number vs" in hist_type:
+        weights = np.full(state.nclusters, 1.0)
+        ylabel = "Fraction of Particles"
+    if "Surface vs" in hist_type:
+        weights = state.clusters_surface
+        ylabel = "Fraction of Total Surface"
+    if "Mass vs" in hist_type:
+        weights = state.clusters_volume
+        ylabel = "Fraction of Total Mass"
+    if "Available mass vs" in hist_type:
+        weights = attainable_mass_simulate(state.clusters_volume / pixel_scale**3)
+        ylabel = "Fraction of Available Mass"
+    if ("Extracted mass vs" in hist_type) or ("Extraction Yield Distribution" in hist_type):
+        reachable_vol = attainable_mass_simulate(state.clusters_volume / pixel_scale**3)
+        ey = ey_simulate(state.clusters_surface / pixel_scale**2) * 100
+        weights = reachable_vol * ey
+        ylabel = "Fraction of Extracted Mass"
+    if weights is None or ylabel is None:
+        raise ValueError("The histogram option " + hist_type + " was not recognized properly")
+
+    return data.astype(float), weights.astype(float), xlabel, ylabel, default_bin_inflate
+
+
+def _histogram_bins(
+    data: NDArray[np.floating[Any]],
+    options: HistogramOptions,
+    default_bin_inflate: float,
+) -> NDArray[np.floating[Any]]:
+    finite_data = data[np.isfinite(data)]
+    if options.x_axis_auto:
+        xmin = float(np.nanmin(finite_data))
+        xmax = float(np.nanmax(finite_data))
+    else:
+        xmin = float(options.xmin if options.xmin is not None else np.nanmin(finite_data))
+        xmax = float(options.xmax if options.xmax is not None else np.nanmax(finite_data))
+
+    if options.x_log:
+        positive = finite_data[finite_data > 0]
+        if positive.size == 0:
+            xmin, xmax = 0.01, 1.0
+        else:
+            xmin = max(xmin, float(np.nanmin(positive)))
+            xmax = max(xmax, xmin * 1.01)
+    elif xmin == xmax:
+        pad = max(abs(xmin) * 0.05, default_binsize)
+        xmin -= pad
+        xmax += pad
+
+    if options.nbins_auto:
+        if options.x_log:
+            nbins = int(np.ceil((np.log10(xmax) - np.log10(xmin)) / float(default_log_binsize * default_bin_inflate)))
+        else:
+            nbins = int(np.ceil(float(xmax - xmin) / float(default_binsize * default_bin_inflate)))
+        nbins = max(nbins, 3)
+    else:
+        nbins = max(int(options.nbins), 2)
+
+    if options.x_log:
+        return np.logspace(np.log10(xmin), np.log10(xmax), nbins)
+    return np.linspace(xmin, xmax, nbins)
+
+
+def _plot_histogram(
+    ax: Any,
+    data: NDArray[np.floating[Any]],
+    weights: NDArray[np.floating[Any]],
+    bins: NDArray[np.floating[Any]],
+    options: HistogramOptions,
+) -> None:
+    color = tuple(channel / 255.0 for channel in options.color)
+    norm_weights = weights / np.nansum(weights)
+    ypdf, xpdfleft, _patches = ax.hist(
+        data,
+        bins,
+        histtype="bar",
+        color=color,
+        label=options.label,
+        weights=norm_weights,
+        density=False,
+        lw=2,
+        rwidth=0.8,
+    )
+
+    poisson_pos = np.full(bins.size - 1, np.nan)
+    poisson_neg = np.full(bins.size - 1, np.nan)
+    for ibin in range(bins.size - 1):
+        ggi = np.where((data >= bins[ibin]) & (data < bins[ibin + 1]))
+        if ggi[0].size == 0:
+            poisson_pos[ibin] = 0.0
+            poisson_neg[ibin] = 0.0
+            continue
+        avg_weight = weights[ggi].mean() / np.nansum(weights)
+        ndata = float(ggi[0].size)
+        poisson_pos[ibin] = (0.5 + np.sqrt(ndata + 0.25)) * avg_weight
+        poisson_neg[ibin] = (-0.5 + np.sqrt(ndata + 0.25)) * avg_weight
+
+    xpdf = xpdfleft[:-1] + np.diff(xpdfleft) / 2.0
+    error_color = tuple(channel / 2.0 for channel in color)
+    ax.errorbar(
+        xpdf,
+        ypdf,
+        yerr=np.array([poisson_neg, poisson_pos]),
+        marker=".",
+        markersize=0,
+        linestyle="",
+        color=error_color,
+        elinewidth=1.5,
+        capsize=0,
+        alpha=0.8,
+        zorder=15,
+    )
+
+    if np.nansum(ypdf) <= 0:
+        return
+    avg = float(np.nansum(ypdf * xpdf) / np.nansum(ypdf))
+    ypos = float(np.nanmax(ypdf) * 0.05)
+    ax.errorbar(
+        avg,
+        ypos,
+        marker="o",
+        markersize=6,
+        linestyle="",
+        color=color,
+        ecolor=lighter(color, 0.3),
+        markeredgewidth=1.0,
+        markeredgecolor="#1F1A15",
+        capsize=3,
+        capthick=1.5,
+        zorder=20,
+    )
+
+
+def _plot_cumulative(
+    ax: Any,
+    data: NDArray[np.floating[Any]],
+    weights: NDArray[np.floating[Any]],
+    options: HistogramOptions,
+) -> None:
+    order = np.argsort(data)
+    sorted_data = data[order]
+    sorted_weights = weights[order]
+    cumulative = np.cumsum(sorted_weights) / np.nansum(sorted_weights)
+    color = tuple(channel / 255.0 for channel in options.color)
+    ax.step(sorted_data, cumulative, where="post", color=color, linewidth=2.2, label=options.label)
+    ax.set_ylim(0, 1.02)
+
+
+def _style_histogram_axes(ax: Any, xlabel: str, ylabel: str, options: HistogramOptions) -> None:
+    ax.set_facecolor("#FFFFFF")
+    ax.set_xlabel(xlabel, fontsize=9)
+    ax.set_ylabel(ylabel, fontsize=9)
+    if options.x_log:
+        ax.set_xscale("log")
+    ax.tick_params(axis="both", which="major", labelsize=8, length=4, width=1)
+    ax.tick_params(axis="both", which="minor", length=3, width=0.8)
+    for spine in ax.spines.values():
+        spine.set_color("#E5E0D8")
+    ax.grid(True, axis="y", color="#E5E0D8", linewidth=0.8, alpha=0.7)

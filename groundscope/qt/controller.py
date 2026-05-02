@@ -17,6 +17,7 @@ class QtAnalysisController(QObject):
     """Expose ``AnalysisController`` mutations through Qt signals."""
 
     state_changed = Signal(object)
+    statistics_changed = Signal(object)
     status_changed = Signal(str)
     error_occurred = Signal(str)
 
@@ -30,6 +31,9 @@ class QtAnalysisController(QObject):
 
     def emit_state_changed(self) -> None:
         self.state_changed.emit(self.state)
+
+    def emit_statistics_changed(self) -> None:
+        self.statistics_changed.emit(self.state)
 
     def load_image(self, image: Image.Image | str | Path) -> None:
         try:
@@ -56,6 +60,7 @@ class QtAnalysisController(QObject):
         self.state.params.pixel_scale = float(pixel_scale)
         self.status_changed.emit("Pixel scale set")
         self.emit_state_changed()
+        self.emit_statistics_changed()
 
     def apply_threshold(self) -> None:
         try:
@@ -74,12 +79,14 @@ class QtAnalysisController(QObject):
             return
         self.status_changed.emit("Particles detected")
         self.emit_state_changed()
+        self.emit_statistics_changed()
 
     def erase_in_circle(self, x: float, y: float, radius: float) -> int:
         erased = self.controller.erase_in_circle(x, y, radius)
         if erased:
             self.status_changed.emit(f"{erased} clusters erased")
             self.emit_state_changed()
+            self.emit_statistics_changed()
         return erased
 
     def image_path_from_mime(self, mime_data: Any) -> str | None:

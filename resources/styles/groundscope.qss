@@ -69,6 +69,25 @@ QLabel#Subheading {
     color: #6F665D;
 }
 
+QLabel#MetricTag {
+    font-size: 10pt;
+    color: #6F665D;
+}
+
+QTabBar::tab {
+    background: #F5F2EE;
+    color: #6F665D;
+    padding: 6px 12px;
+    border: 1px solid #E5E0D8;
+    border-radius: 8px;
+    margin-left: 4px;
+}
+
+QTabBar::tab:selected {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
 QSplitter::handle {
     background: #E5E0D8;
 }

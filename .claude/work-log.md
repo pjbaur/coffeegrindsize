@@ -1178,3 +1178,72 @@ Plan `GROUNDSCOPE_PLAN.md` Phase D commit step.
 
 ### Plan Tracking
 - `GROUNDSCOPE_PLAN.md` Phase D D6 commit step complete.
+
+---
+
+[2026-05-02 11:14] - Groundscope Phase E Complete
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase E. Populate right metric cards and bottom histogram panel from the controller.
+
+### Actions Taken
+- Added `HistogramOptions` and `build_histogram_figure()` to `groundscope/core/controller.py`, with legacy histogram data selection for diameter/surface/volume/extraction options.
+- Added cumulative PSD plotting via sorted diameter and `np.cumsum(weights) / sum(weights)`.
+- Added `groundscope/qt/widgets/quality_gauge.py` for a painted 0-100 quality gauge.
+- Replaced `groundscope/qt/widgets/metric_card.py` stub with `MetricCard`, `DiameterCard`, `UniformityCard`, `ParticlesCard`, and `QualityCard`.
+- Replaced `groundscope/qt/widgets/histogram_panel.py` stub with embedded `FigureCanvasQTAgg`, Histogram/Cumulative tabs, and PNG export button.
+- Added `statistics_changed` signal to `groundscope/qt/controller.py`.
+- Wired `groundscope/qt/main_window.py` so metrics and histogram update from state/statistics changes.
+- Updated `resources/styles/groundscope.qss` for metric tags and histogram tabs.
+- Added tests:
+  - `tests/core/test_histogram.py`
+  - `tests/qt/test_phase_e.py`
+- Marked `GROUNDSCOPE_PLAN.md` Phase E steps E1-E8 complete.
+- Verification:
+  - `uv run --extra dev ruff check .` passed.
+  - `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -v --tb=short` passed: 93 passed, 1 existing runtime warning.
+  - `git diff --check` passed.
+
+### Decisions
+- Kept `MetricCard(title, value, tag)` constructor compatible with Phase C smoke tests.
+- Histogram builder uses `matplotlib.figure.Figure` in the core so headless tests avoid pyplot/global backend state.
+- Main window listens to both `state_changed` and `statistics_changed`: `state_changed` clears stale metrics/histograms after image load; `statistics_changed` refreshes after detect/erase/scale updates.
+- No test-change-log entry required because existing tests were not modified; only new Phase E tests were added.
+
+### Issues / Blockers
+- Existing untracked `CoffeeGrindSize20260502.png` remains untouched.
+- Existing warning remains in `tests/core/test_controller.py::test_compute_statistics_returns_finite`: divide by zero in legacy statistics quality calculation.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase F: sidebar Collections + run lifecycle wiring.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase E steps E1-E8 marked complete.
+
+---
+
+[2026-05-02 11:15] - Groundscope Phase E Commit
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase E commit step.
+
+### Actions Taken
+- Created commit with message `Implement Groundscope Phase E`.
+
+### Decisions
+- Left unrelated untracked `CoffeeGrindSize20260502.png` unstaged.
+
+### Issues / Blockers
+- None.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase F: sidebar Collections + run lifecycle wiring.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase E E8 commit step complete.

@@ -1247,3 +1247,113 @@ Plan `GROUNDSCOPE_PLAN.md` Phase E commit step.
 
 ### Plan Tracking
 - `GROUNDSCOPE_PLAN.md` Phase E E8 commit step complete.
+
+---
+
+[2026-05-02 11:27] - Groundscope Phase F Start
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase F. Implement sidebar Collections and run lifecycle wiring using parallel subagents as requested.
+
+### Actions Taken
+- Read last work-log entries and confirmed current next step is Phase F.
+- Read `GROUNDSCOPE_PLAN.md` Phase F scope.
+- Checked current git status; existing untracked `CoffeeGrindSize20260502.png` present before work and left untouched.
+- Started implementation planning and subagent split.
+
+### Decisions
+- Use parallel subagents with disjoint file ownership where possible.
+- Keep test changes additive unless a failing existing test is proven outdated.
+
+### Issues / Blockers
+- None yet.
+
+### Status
+🔄 In Progress
+
+### Next Steps
+- Assign sidebar/dialog and lifecycle/test subtasks.
+- Implement F1-F5, run verification, mark F1-F6 complete.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase F steps F1-F6 in progress.
+
+---
+
+[2026-05-02 11:43] - Groundscope Phase F Complete
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase F. Implement sidebar Collections and run lifecycle wiring using parallel subagents.
+
+### Actions Taken
+- Added repository-backed sidebar UI in `groundscope/qt/widgets/sidebar.py`:
+  - "+ New Analysis" button
+  - All Samples/Favorites smart entries
+  - Collections tree with Grinder → Burr Set → Run hierarchy
+  - Context menu signals/actions
+  - Drag-drop import card
+  - Advanced settings disclosure and `AdvancedSettingsPanel`
+- Added dialogs in `groundscope/qt/dialogs/`:
+  - `new_grinder.py`
+  - `new_burr_set.py`
+  - `new_run.py`
+- Added run lifecycle helpers in `groundscope/qt/run_lifecycle.py`.
+- Extended `groundscope/qt/controller.py` with session factory injection, current image/run tracking, and save/open run signals.
+- Wired `groundscope/qt/main_window.py` to:
+  - Load collections from SQLite
+  - Create grinders and burr sets via dialogs
+  - Save current analyzed image as a run with copied image + thumbnail
+  - Open runs from sidebar and restore stored metric-card values
+  - Toggle favorites and delete collection items
+  - Apply advanced settings to analysis params
+- Added `tests/qt/test_sidebar.py` covering sidebar population, run-open signal, open-run image load, save-report assets/metrics, and run-dialog payload.
+- Marked `GROUNDSCOPE_PLAN.md` Phase F steps F1-F6 complete.
+- Verification:
+  - `uv run --extra dev ruff check .` passed.
+  - `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -v --tb=short` passed: 98 passed, 1 existing runtime warning.
+  - `git diff --check` passed.
+
+### Decisions
+- Kept sidebar signals broad and simple so destructive/renaming actions can be refined later without changing the widget tree.
+- Stored run metrics from `compute_distribution_metrics()` and copied images through existing Phase B storage helpers.
+- Open-run restores image, selected run identity, and metric cards from stored DB metrics; histogram/cluster overlay restoration remains a future enhancement because DB schema does not persist cluster arrays.
+- Test changes were additive only; no existing tests were modified.
+
+### Issues / Blockers
+- Existing untracked `CoffeeGrindSize20260502.png` remains untouched.
+- Existing warning remains in `tests/core/test_controller.py::test_compute_statistics_returns_finite`: divide by zero in legacy statistics quality calculation.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Commit Phase F.
+- Phase G: branding, polish, and cutover.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase F steps F1-F6 marked complete.
+
+---
+
+[2026-05-02 11:48] - Groundscope Phase F Commit
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase F commit step.
+
+### Actions Taken
+- Created commit with message `Implement Groundscope Phase F`.
+
+### Decisions
+- Left unrelated untracked `CoffeeGrindSize20260502.png` unstaged.
+
+### Issues / Blockers
+- None.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase G: branding, polish, and cutover.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase F F6 commit step complete.

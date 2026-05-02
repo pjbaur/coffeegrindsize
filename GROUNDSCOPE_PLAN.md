@@ -102,12 +102,12 @@ Right column + bottom histogram populated from controller.
 
 Full collections feature wired end-to-end.
 
-- [ ] **F1** `groundscope/qt/widgets/sidebar.py` — "+ New Analysis" button, "All Samples"/"Favorites" smart entries, `QTreeView` over repository, right-click context menus, drag-drop card, "Advanced Settings" disclosure → expand `AdvancedSettingsPanel`
-- [ ] **F2** Dialogs: `new_grinder.py`, `new_burr_set.py`, `new_run.py`
-- [ ] **F3** Save flow — after `compute_statistics`, "Save Report…" toolbar opens NewRunDialog (or update existing). Saves via `repository.create_run`, copies image, generates thumbnail
-- [ ] **F4** Open run — double-click in tree → load image + restore state from DB
-- [ ] **F5** `tests/qt/test_sidebar.py` smoke test
-- [ ] **F6** Run tests, log, commit Phase F
+- [x] **F1** `groundscope/qt/widgets/sidebar.py` — "+ New Analysis" button, "All Samples"/"Favorites" smart entries, `QTreeView` over repository, right-click context menus, drag-drop card, "Advanced Settings" disclosure → expand `AdvancedSettingsPanel`
+- [x] **F2** Dialogs: `new_grinder.py`, `new_burr_set.py`, `new_run.py`
+- [x] **F3** Save flow — after `compute_statistics`, "Save Report…" toolbar opens NewRunDialog (or update existing). Saves via `repository.create_run`, copies image, generates thumbnail
+- [x] **F4** Open run — double-click in tree → load image + restore state from DB
+- [x] **F5** `tests/qt/test_sidebar.py` smoke test
+- [x] **F6** Run tests, log, commit Phase F
 
 ---
 

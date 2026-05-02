@@ -74,12 +74,12 @@ Empty MainWindow lays out all five regions matching mockup. No analysis yet.
 
 Center column functional. Image loads, displays, zooms, pans, draws overlays.
 
-- [ ] **D1** `groundscope/qt/widgets/image_viewer.py` — `QGraphicsView` + `QGraphicsScene`, `set_image(pil)`, zoom (ctrl+scroll, +/-, clamped 10–800%, zoom-toward-cursor), pan (middle-mouse, shift+drag), modes (`IDLE`/`SELECT_REFERENCE`/`SELECT_REGION`/`ERASE`), overlays (polygon, reference line, erase circle, cluster outlines), image-loaded chip
-- [ ] **D2** `groundscope/qt/widgets/stepper.py` — `StepperBar` paints 5 numbered pills, reflects `controller.state` (image loaded → step 1 done; pixel_scale set → 2 done; threshold applied → 3 active; etc.)
-- [ ] **D3** `groundscope/qt/widgets/step_panel.py` — left card: title "Step X of 5", drag-drop area, "Choose Image…" primary button, contextual instructions, "Image Tips" checklist
-- [ ] **D4** Drag-drop on main window — `dragEnterEvent` accepts image MIME, `dropEvent` calls `controller.load_image`
-- [ ] **D5** `controller.state_changed` Qt signal via `QObject` wrapper → all widgets refresh
-- [ ] **D6** Run tests, log, commit Phase D
+- [x] **D1** `groundscope/qt/widgets/image_viewer.py` — `QGraphicsView` + `QGraphicsScene`, `set_image(pil)`, zoom (ctrl+scroll, +/-, clamped 10–800%, zoom-toward-cursor), pan (middle-mouse, shift+drag), modes (`IDLE`/`SELECT_REFERENCE`/`SELECT_REGION`/`ERASE`), overlays (polygon, reference line, erase circle, cluster outlines), image-loaded chip
+- [x] **D2** `groundscope/qt/widgets/stepper.py` — `StepperBar` paints 5 numbered pills, reflects `controller.state` (image loaded → step 1 done; pixel_scale set → 2 done; threshold applied → 3 active; etc.)
+- [x] **D3** `groundscope/qt/widgets/step_panel.py` — left card: title "Step X of 5", drag-drop area, "Choose Image…" primary button, contextual instructions, "Image Tips" checklist
+- [x] **D4** Drag-drop on main window — `dragEnterEvent` accepts image MIME, `dropEvent` calls `controller.load_image`
+- [x] **D5** `controller.state_changed` Qt signal via `QObject` wrapper → all widgets refresh
+- [x] **D6** Run tests, log, commit Phase D
 
 ---
 

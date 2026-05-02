@@ -1079,3 +1079,102 @@ Plan `GROUNDSCOPE_PLAN.md` Phase C. Empty themed PySide6 window matching mockup.
 ### Plan Tracking
 - `GROUNDSCOPE_PLAN.md` Phase C steps C1–C8: complete.
 - Test count: 80 → 83 (+3 Qt smoke tests). Full suite green under `QT_QPA_PLATFORM=offscreen`.
+
+---
+
+[2026-05-02 10:53] - Groundscope Phase D Start
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase D. Implement functional Qt center column: image viewer, visual stepper binding, step panel, drag-drop, and controller signals.
+
+### Actions Taken
+- Read last work-log entries and confirmed current next step is Phase D.
+- Started local implementation pass.
+
+### Decisions
+- Execute directly in main thread; no subagents requested for this session.
+
+### Issues / Blockers
+- Existing untracked `CoffeeGrindSize20260502.png` present before work; left untouched.
+
+### Status
+🔄 In Progress
+
+### Next Steps
+- Inspect Qt stubs and controller state shape.
+- Implement D1-D5, add tests, run verification.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase D steps D1-D6 in progress.
+
+---
+
+[2026-05-02 11:04] - Groundscope Phase D Complete
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase D. Implement functional Qt center column: image viewer, visual stepper binding, step panel, drag-drop, and controller signals.
+
+### Actions Taken
+- Added `groundscope/qt/controller.py` with `QtAnalysisController`, `state_changed`, `status_changed`, `error_occurred`, and image-MIME path helper.
+- Rebuilt `groundscope/qt/widgets/image_viewer.py` with `QGraphicsView`/`QGraphicsScene`, PIL image display, zoom controls, ctrl-scroll zoom, keyboard zoom, middle/shift pan, viewer modes, reference line, region polygon, erase circle, and cluster overlay drawing.
+- Rebuilt `groundscope/qt/widgets/stepper.py` with state-derived active/done pill updates.
+- Rebuilt `groundscope/qt/widgets/step_panel.py` with drop handling, choose-image button, contextual step text, image tips, and mode buttons.
+- Wired `groundscope/qt/main_window.py` to load images from toolbar/drop/step panel, refresh widgets on controller state changes, and route region/erase/reference viewer signals.
+- Added `tests/qt/test_phase_d.py` covering controller signals, viewer image/mode state, stepper progression, main-window load wiring, and dropped-image MIME helper.
+- Cleaned stale lint-only imports in:
+  - `groundscope/core/__init__.py`
+  - `groundscope/core/controller.py`
+  - `groundscope/data/repository.py`
+  - `tests/core/test_metrics.py`
+  - `tests/data/test_repository.py`
+- Logged test-file import cleanup in `.claude/test-change-log.md`.
+- Marked `GROUNDSCOPE_PLAN.md` Phase D steps D1-D6 complete.
+- Verification:
+  - `uv run --extra dev ruff check .` passed.
+  - `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -v --tb=short` passed: 88 passed, 1 existing runtime warning.
+  - `git diff --check` passed.
+
+### Decisions
+- Kept analysis logic in the existing headless `AnalysisController`; Qt wrapper only emits signals and translates UI inputs.
+- Reference-line selection is visual/status-only for Phase D; scale-entry UX remains future work.
+- Region polygon points are stored in image coordinates and closed before passing to the core controller.
+- Test changes were lint-only import removals; no assertions, inputs, skips, or expectations changed.
+
+### Issues / Blockers
+- Initial `uv run` failed inside sandbox because uv cache lives outside the workspace; reran with approved escalation.
+- Existing untracked `CoffeeGrindSize20260502.png` remains untouched.
+- Existing warning remains in `tests/core/test_controller.py::test_compute_statistics_returns_finite`: divide by zero in legacy statistics quality calculation.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase E: metric cards and histogram panel population.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase D steps D1-D6 marked complete.
+
+---
+
+[2026-05-02 11:05] - Groundscope Phase D Commit
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase D commit step.
+
+### Actions Taken
+- Created commit with message `Implement Groundscope Phase D`.
+
+### Decisions
+- Left unrelated untracked `CoffeeGrindSize20260502.png` unstaged.
+
+### Issues / Blockers
+- None.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase E: metric cards and histogram panel population.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase D D6 commit step complete.

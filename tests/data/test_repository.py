@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from groundscope.data import repository as repo
 from groundscope.data.db import create_in_memory_engine, get_session_factory, init_schema
-from groundscope.data.models import BurrSet, Grinder, Run
 
 
 @pytest.fixture()

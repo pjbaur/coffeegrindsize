@@ -10,7 +10,7 @@ no-op'ing — surfacing the bug at the call site.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from sqlalchemy import or_, select

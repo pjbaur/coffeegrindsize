@@ -1,7 +1,7 @@
 """Headless analysis core. UI-independent."""
 
-from groundscope.core.state import AnalysisParams, AnalysisState
 from groundscope.core.controller import AnalysisController, ControllerError
+from groundscope.core.state import AnalysisParams, AnalysisState
 
 __all__ = [
     "AnalysisController",

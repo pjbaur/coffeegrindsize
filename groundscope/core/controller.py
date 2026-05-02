@@ -21,7 +21,6 @@ from coffeegrindsize.analysis.geometry import smooth
 from coffeegrindsize.analysis.statistics import ParticleStatistics, compute_particle_statistics
 from coffeegrindsize.analysis.threshold import threshold_image_data
 from coffeegrindsize.config import nsmooth
-
 from groundscope.core.state import AnalysisParams, AnalysisState
 
 StatusCallback = Callable[[str], None]

@@ -1002,3 +1002,41 @@ Plan `~/.claude/plans/create-a-thorough-detailed-robust-spark.md` Phase A. Extra
 - Plan file `~/.claude/plans/create-a-thorough-detailed-robust-spark.md` Phase A steps 1-8: complete.
 - Snapshot test pass count: 43 (legacy) → 57 (43 + 14 new core tests). Golden CSV unchanged.
 
+
+---
+
+[2026-05-02 14:35] - Groundscope Phase B: SQLite Collections Data Layer
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase B. Add SQLite-backed Collections (Grinder → BurrSet → Run) with filesystem image storage. No UI yet — pure data layer.
+
+### Actions Taken
+- Spawned a 3-worker agent team (`groundscope-phase-b`) for parallel execution; workers idled without claiming tasks. Shutdown the team and executed directly. Faster.
+- Added deps to `pyproject.toml`: `SQLAlchemy>=2.0`, `platformdirs>=4`, `alembic>=1.13`. Added `groundscope*` to setuptools packages-find.
+- Wrote `groundscope/data/storage.py` — app-data path helpers (`app_data_dir`, `images_dir`, `thumbnails_dir`, `copy_image_into_storage`, `make_thumbnail`). `GROUNDSCOPE_DATA_DIR` env var override for tests.
+- Wrote `groundscope/data/models.py` — SQLAlchemy 2.0 typed declarative models: Grinder, BurrSet, Run (full schema with metric fields, FKs, ON DELETE CASCADE).
+- Wrote `groundscope/data/db.py` — engine + session factory + `session_scope()` context manager + SQLite FK pragma event listener (mandatory; cascades silently no-op without it).
+- Wrote `groundscope/data/repository.py` — typed CRUD for all three entities, `increment_rotations`, `toggle_favorite`, `search_runs` (LIKE on notes / grind_setting / parent grinder name). Missing id raises `ValueError`.
+- Wrote `tests/data/test_storage.py` (7 tests) + `tests/data/test_repository.py` (16 tests).
+- Fixed `datetime.utcnow()` deprecation by switching to `datetime.now(timezone.utc).replace(tzinfo=None)` (keeps existing naive-datetime schema).
+
+### Decisions
+- Alembic dep included, migrations deferred. Schema bootstrap via `Base.metadata.create_all` for v1; once the schema starts changing in production, switch to alembic-managed migrations.
+- Images stored on filesystem (UUID4-named) under `{app_data}/images/`. DB stores paths only. Better for backups, debugging, and future export.
+- `GROUNDSCOPE_DATA_DIR` env override avoids monkey-patching platformdirs in tests.
+- Repository functions take a `Session` first arg and do not commit. Caller controls transaction boundary (typically `session_scope`). Standard SQLAlchemy idiom.
+- Update/delete on missing id raises `ValueError` rather than silent no-op — surfaces bugs at the call site.
+
+### Issues / Blockers
+- Worker agents idled without picking up tasks despite explicit instructions. Possibly an issue with the `feature-generator` agent type's handling of team task lists. Will avoid in future phases unless needed.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase C: Qt skeleton (empty themed window, no analysis behavior). Adds `PySide6>=6.6` and `pytest-qt>=4` deps.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase B steps B1-B7: complete.
+- Test count: 57 → 80 (added 7 storage + 16 repository tests).
+

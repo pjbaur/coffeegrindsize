@@ -13,6 +13,9 @@ dependencies = [
     "Pillow>=9.5",
     "pandas>=2.0",
     "sv-ttk",
+    "SQLAlchemy>=2.0",
+    "platformdirs>=4",
+    "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
@@ -23,7 +26,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["coffeegrindsize*"]
+include = ["coffeegrindsize*", "groundscope*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

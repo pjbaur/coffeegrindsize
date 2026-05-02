@@ -41,17 +41,17 @@ Decouple analysis pipeline from tkinter so it can drive any frontend.
 
 ---
 
-## Phase B — Data Layer (Collections persistence)
+## Phase B — Data Layer (Collections persistence) ✅
 
 SQLite-backed Grinder/BurrSet/Run with file-system image storage. No UI yet.
 
-- [ ] **B1** Add deps: `sqlalchemy>=2.0`, `platformdirs>=4`, `alembic`
-- [ ] **B2** `groundscope/data/storage.py` — `app_data_dir()`, `images_dir()`, `copy_image_into_storage()`, `make_thumbnail()`
-- [ ] **B3** `groundscope/data/models.py` — SQLAlchemy declarative: `Grinder`, `BurrSet`, `Run` (full schema per Context section)
-- [ ] **B4** `groundscope/data/db.py` — engine, session factory, schema init via Alembic. DB at `{app_data}/groundscope.db`
-- [ ] **B5** `groundscope/data/repository.py` — typed CRUD (`list_grinders`, `create_grinder`, `update_grinder`, `delete_grinder`, same for burr sets / runs, plus `list_runs_for_burr_set`, `toggle_favorite`, `search_runs`)
-- [ ] **B6** `tests/data/test_repository.py` — in-memory SQLite, CRUD round-trips, cascade-delete, favorites
-- [ ] **B7** Run tests, log, commit Phase B
+- [x] **B1** Add deps: `SQLAlchemy>=2.0`, `platformdirs>=4`, `alembic>=1.13`. Configure setuptools to also include `groundscope*` package.
+- [x] **B2** `groundscope/data/storage.py` — `app_data_dir()`, `images_dir()`, `thumbnails_dir()`, `copy_image_into_storage()`, `make_thumbnail()`. `GROUNDSCOPE_DATA_DIR` env override for tests.
+- [x] **B3** `groundscope/data/models.py` — SQLAlchemy 2.0 typed models: `Grinder`, `BurrSet`, `Run` (full schema). ON DELETE CASCADE wired both at FK level and ORM relationships.
+- [x] **B4** `groundscope/data/db.py` — `create_engine_for(path)`, `create_in_memory_engine()`, `init_schema(engine)`, `get_session_factory(engine)`, `session_scope()` context manager. SQLite `PRAGMA foreign_keys=ON` event listener (required for cascade deletes). Alembic deferred — schema via `metadata.create_all` for v1.
+- [x] **B5** `groundscope/data/repository.py` — full CRUD for all three entities, `increment_rotations`, `toggle_favorite`, `search_runs` (LIKE on notes / grind_setting / parent grinder name). Update/delete on missing id raises `ValueError`.
+- [x] **B6** `tests/data/test_storage.py` (7 tests) + `tests/data/test_repository.py` (16 tests) — in-memory SQLite, CRUD round-trips, cascade-delete (both Grinder→BurrSet→Run and BurrSet→Run), favorites toggle/list, rotation increment, search, error paths.
+- [x] **B7** Run tests (80 passing, 0 failing), append work-log, commit Phase B
 
 ---
 

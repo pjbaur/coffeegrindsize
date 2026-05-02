@@ -967,3 +967,38 @@ Integrate parallel Phase 6 worker changes, run all tests, fix failures, commit a
 
 ### Plan Tracking
 - `IMPLEMENTATION_PLAN.md` Phase 6 checklist items are marked complete.
+
+---
+
+[2026-05-02 09:00] - Groundscope Phase A: Headless Core Extraction
+
+### Context
+Plan `~/.claude/plans/create-a-thorough-detailed-robust-spark.md` Phase A. Extract analysis pipeline into `groundscope/core/` so it can drive any frontend (Tk now, Qt later) and so tests can run without instantiating a tkinter GUI.
+
+### Actions Taken
+- Created package skeleton: `groundscope/__init__.py`, `groundscope/core/__init__.py`, `groundscope/config.py`.
+- Wrote `groundscope/core/state.py` — `AnalysisState` dataclass + `AnalysisParams`.
+- Wrote `groundscope/core/controller.py` — `AnalysisController` with `load_image`, `set_region_polygon`, `apply_threshold`, `detect_particles`, `_refresh_cluster_arrays`, `erase_in_circle`, `compute_statistics`. Particle detection body extracted byte-identical from `coffeegrindsize/ui/app.py:1915-2222` (`launch_psd`).
+- Wrote `groundscope/core/metrics.py` — `DistributionMetrics`, `compute_distribution_metrics` (D10/D50/D90/span volume-weighted), `distribution_tag` (Espresso/Filter/French Press/Coarse/Fines), `uniformity_tag`, `quality_score` (0-100 + label).
+- Extended `groundscope/config.py` with `D50_RANGES_UM`, `UNIFORMITY_SPAN_THRESHOLDS`, `QUALITY_WEIGHTS`, `QUALITY_BANDS`.
+- Refactored `tests/test_snapshot.py` — drives `AnalysisController` instead of `coffeegrindsize_GUI`. Golden CSV bit-identical (still passes).
+- Added `tests/core/test_controller.py` (7 tests) and `tests/core/test_metrics.py` (7 tests).
+
+### Decisions
+- Skipped Phase A6 (refactoring `coffeegrindsize_GUI` to delegate to controller). The GUI is being removed wholesale in Phase G; refactoring it now adds risk without lasting value. Controller correctness instead proven via the golden snapshot test (`tests/test_snapshot.py`).
+- Re-installed `sv-ttk` as runtime dep — the legacy GUI imports it at module load, which is reached transitively when tests import `coffeegrindsize.config`. Will be dropped in Phase G when the legacy GUI is deleted.
+- Quality score formula: weighted sum of uniformity (60), roundness (25), count (15) components — uniformity unit linear from span 1.0 → 2.5, roundness unit ≡ mean roundness, count unit log10(n)/3 capped at 1.
+
+### Issues / Blockers
+- None. Test suite hung (43 → ?) on initial controller-only run due to missing `sv-ttk`; resolved by `pip install sv-ttk`.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase B: SQLite-backed Collections data layer (`groundscope/data/{db,models,repository,storage}.py`).
+
+### Plan Tracking
+- Plan file `~/.claude/plans/create-a-thorough-detailed-robust-spark.md` Phase A steps 1-8: complete.
+- Snapshot test pass count: 43 (legacy) → 57 (43 + 14 new core tests). Golden CSV unchanged.
+

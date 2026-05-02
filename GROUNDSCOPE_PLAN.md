@@ -55,18 +55,18 @@ SQLite-backed Grinder/BurrSet/Run with file-system image storage. No UI yet.
 
 ---
 
-## Phase C — Qt Skeleton (empty themed window)
+## Phase C — Qt Skeleton (empty themed window) ✅
 
 Empty MainWindow lays out all five regions matching mockup. No analysis yet.
 
-- [ ] **C1** Add deps: `PySide6>=6.6`, `pytest-qt>=4`. (Drop `sv_ttk` deferred to Phase G.)
-- [ ] **C2** `groundscope/qt/theme.py` — palette constants (`#FAFAF7`, `#FFFFFF`, `#F5F2EE`, accent brown `#5C3A1E`, etc.), `apply(QApplication)` loads QSS + sets font
-- [ ] **C3** `resources/styles/groundscope.qss` — rounded 12px cards, brown buttons, hover/pressed, sidebar, stepper pills, scrollbar
-- [ ] **C4** `groundscope/qt/main_window.py` — `QMainWindow` with QToolBar (top), `QSplitter(Horizontal)` central widget: sidebar | center column (`QSplitter(Vertical)` of step-panel/image-viewer over histogram-panel) | right metric column. Status bar. Drops accepted.
-- [ ] **C5** Stub child widgets with correct placement, no behavior
-- [ ] **C6** `groundscope/qt/app.py` + `groundscope/__main__.py` — `python -m groundscope` launches
-- [ ] **C7** `tests/qt/test_smoke.py` — pytest-qt boots `MainWindow`
-- [ ] **C8** Run tests, log, commit Phase C
+- [x] **C1** Add deps: `PySide6>=6.6`, `pytest-qt>=4`. (Drop `sv_ttk` deferred to Phase G.)
+- [x] **C2** `groundscope/qt/theme.py` — palette constants (`#FAFAF7`, `#FFFFFF`, `#F5F2EE`, accent brown `#5C3A1E`, etc.), `apply(QApplication)` loads QSS + sets font
+- [x] **C3** `resources/styles/groundscope.qss` — rounded 12px cards, brown buttons, hover/pressed, sidebar, stepper pills, scrollbar
+- [x] **C4** `groundscope/qt/main_window.py` — `QMainWindow` with QToolBar (top), `QSplitter(Horizontal)` central widget: sidebar | center column (`QSplitter(Vertical)` of step-panel/image-viewer over histogram-panel) | right metric column. Status bar. Drops accepted.
+- [x] **C5** Stub child widgets with correct placement, no behavior
+- [x] **C6** `groundscope/qt/app.py` + `groundscope/__main__.py` — `python -m groundscope` launches
+- [x] **C7** `tests/qt/test_smoke.py` — pytest-qt boots `MainWindow` (3 tests)
+- [x] **C8** Run tests, log, commit Phase C
 
 ---
 

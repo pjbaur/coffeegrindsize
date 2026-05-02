@@ -1040,3 +1040,42 @@ Plan `GROUNDSCOPE_PLAN.md` Phase B. Add SQLite-backed Collections (Grinder → B
 - `GROUNDSCOPE_PLAN.md` Phase B steps B1-B7: complete.
 - Test count: 57 → 80 (added 7 storage + 16 repository tests).
 
+
+
+---
+
+[2026-05-02 15:15] - Groundscope Phase C: Qt Skeleton
+
+### Context
+Plan `GROUNDSCOPE_PLAN.md` Phase C. Empty themed PySide6 window matching mockup. No analysis yet.
+
+### Actions Taken
+- Spawned 3-agent team `groundscope-phase-c` (team-lead + worker-a + worker-b). Tasks #1–#7 created with deps: C4 ⟵ C2+C3+C5; C6 ⟵ C4; C7 ⟵ C1+C6. Workers ran in parallel and picked up tasks from the shared list. Both engaged this time (last phase failed; clearer per-task TaskGet specs + ID-order claim rule fixed it).
+- C1: pyproject.toml — added `PySide6>=6.6` to runtime deps, `pytest-qt>=4` to dev deps. `uv pip install -e ".[dev]"` clean. PySide6 6.11.0, pytest-qt 4.5.0.
+- C2: `groundscope/qt/theme.py` — palette constants + `apply(QApplication)` (Fusion baseline + Inter/SF Pro Text font + QSS load with soft-fail logging when stylesheet missing).
+- C3: `resources/styles/groundscope.qss` — cards (12px radius), brown primary buttons w/ hover/pressed, sidebar, toolbar, status bar, headings, splitter handles, stepper pills (active/done states), scrollbar.
+- C5: `groundscope/qt/widgets/{sidebar,stepper,step_panel,image_viewer,histogram_panel,metric_card}.py` — minimal QFrame/QWidget stubs with the right objectName / dynamic properties for QSS targeting.
+- C4: `groundscope/qt/main_window.py` — QMainWindow 1400×900, accept drops, QToolBar (Open Image / Save Report / Settings as placeholder QActions), horizontal splitter [Sidebar 260 | center vertical splitter (stepper+step_panel+image_viewer over histogram, sizes 660/240) 880 | right column with 4 MetricCards 300]. Status bar shows "Ready".
+- C6: `groundscope/qt/app.py` (`main(argv)`) + `groundscope/__main__.py` (sys.exit wrapper). `python -m groundscope` launches.
+- C7: `tests/qt/test_smoke.py` — 3 tests under `QT_QPA_PLATFORM=offscreen`: window constructs, theme applies, MetricCard renders.
+
+### Decisions
+- Kept `sv-ttk` runtime dep — legacy tk GUI still imported transitively by tests (`coffeegrindsize.config`); drop in Phase G with the rest of the tk code.
+- Theme falls back silently when QSS missing (logs a warning) so Phase C tests don't blow up if resource path resolution differs in CI.
+- No drag-drop event handlers yet (`setAcceptDrops(True)` only). Phase D.
+- No menubar — toolbar only, matching mockup.
+- Toolbar QActions are unwired placeholders. Wiring in Phase D/F.
+- `resources/` lives at repo root (not inside `groundscope/`) so it is shared with future packaging; theme.py resolves via `Path(__file__).resolve().parents[2]`.
+
+### Issues / Blockers
+- None. Qt warns once at boot about missing "Inter" font family (falls back to SF Pro Text). Cosmetic — left as-is; bundling Inter is a Phase G packaging concern.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase D: image viewer (zoom/pan/overlays), stepper-state binding, step panel drag-drop, controller signals.
+
+### Plan Tracking
+- `GROUNDSCOPE_PLAN.md` Phase C steps C1–C8: complete.
+- Test count: 80 → 83 (+3 Qt smoke tests). Full suite green under `QT_QPA_PLATFORM=offscreen`.

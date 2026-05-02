@@ -1,0 +1,119 @@
+/* Groundscope theme — Phase C */
+
+QMainWindow, QWidget {
+    background: #FAFAF7;
+    color: #1F1A15;
+}
+
+QFrame#Card, QFrame[card="true"] {
+    background: #FFFFFF;
+    border: 1px solid #E5E0D8;
+    border-radius: 12px;
+    padding: 12px;
+}
+
+QFrame#Sidebar {
+    background: #F5F2EE;
+    border: none;
+}
+
+QPushButton {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: none;
+    color: #1F1A15;
+    background: #F5F2EE;
+}
+
+QPushButton:hover {
+    background: #ECE7DE;
+}
+
+QPushButton:pressed {
+    background: #DDD5C7;
+}
+
+QPushButton[primary="true"] {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
+QPushButton[primary="true"]:hover {
+    background: #74492A;
+}
+
+QPushButton[primary="true"]:pressed {
+    background: #432912;
+}
+
+QToolBar {
+    background: #FFFFFF;
+    border-bottom: 1px solid #E5E0D8;
+    padding: 4px;
+    spacing: 6px;
+}
+
+QStatusBar {
+    background: #F5F2EE;
+    color: #6F665D;
+    border-top: 1px solid #E5E0D8;
+}
+
+QLabel#Heading {
+    font-size: 16pt;
+    font-weight: 600;
+}
+
+QLabel#Subheading {
+    font-size: 12pt;
+    color: #6F665D;
+}
+
+QSplitter::handle {
+    background: #E5E0D8;
+}
+
+QSplitter::handle:horizontal {
+    width: 1px;
+}
+
+QSplitter::handle:vertical {
+    height: 1px;
+}
+
+QFrame[stepperPill="true"] {
+    border-radius: 14px;
+    padding: 4px 12px;
+    background: #F5F2EE;
+    color: #6F665D;
+}
+
+QFrame[stepperPill="true"][active="true"] {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
+QFrame[stepperPill="true"][done="true"] {
+    background: #E5E0D8;
+    color: #1F1A15;
+}
+
+QScrollBar:vertical {
+    width: 10px;
+    background: transparent;
+}
+
+QScrollBar::handle:vertical {
+    background: #C9C2B7;
+    border-radius: 5px;
+    min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #B6AE9F;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    height: 0;
+    width: 0;
+}

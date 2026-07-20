@@ -1499,3 +1499,33 @@ Plan `GROUNDSCOPE_PLAN.md` Phase G G9. Commit and tag completed cutover.
 
 ### Plan Tracking
 - `GROUNDSCOPE_PLAN.md` Phase G G9 commit/tag step complete.
+
+---
+
+[2026-07-20 00:00] - Session Cockpit UI Redesign Spec
+
+### Context
+UI rethink after Phase G cutover. User flagged redesigned Qt UI as awkward. Brainstorming session run to design replacement.
+
+### Actions Taken
+- Reviewed current Qt UI (offscreen screenshot + code read of main_window.py, sidebar.py, stepper.py, step_panel.py, metric_card.py, theme.py).
+- Diagnosed root cause: three stacked paradigms (toolbar commands, wizard stepper, library dashboard), duplicated import affordances, clipped step panel, dead controls.
+- Clarified requirements with user: dial-in session primary usage; fixed rig with calibrate-once; comparison via PSD overlay + grind-setting trend + target band; explicit Session entity; auto-accept shots with inspect-on-demand; capture via drag-drop + watch folder.
+- Proposed 3 approaches (Session Cockpit, Timeline feed, Library + HUD); user chose Session Cockpit.
+- Wrote and self-reviewed spec: `docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`.
+
+### Decisions
+- Two-mode single window (Session / Library), QStackedWidget; toolbar, stepper, step panel removed.
+- New `sessions` table; `runs` gains nullable `session_id`, `excluded`, `params_json`. Additive migration only.
+- New `SessionController` wrapping `QtAnalysisController`; analysis pipeline moves to worker thread; QFileSystemWatcher watch folder with 500ms debounce.
+- Core analysis modules untouched (regression constraint).
+
+### Issues / Blockers
+- None.
+
+### Status
+✅ Completed (spec written; awaiting user spec review)
+
+### Next Steps
+- User reviews spec.
+- Invoke writing-plans skill to produce implementation plan.

@@ -1,9 +1,11 @@
 """Session Cockpit PSD overlay: current shot solid, prior session shots ghosted.
 
-A NEW widget (spec §2.2) distinct from ``HistogramPanel``, which stays untouched for the
-Library run-detail pane. Runs are duck-typed — this module never imports ``SavedRun``,
-``LoadedRun``, or ``data.models.Run`` — so the same widget serves both the cockpit and
-Library's session detail (Phase 7).
+Draws from each run's stored ``psd_json`` snapshot rather than a live ``AnalysisState`` (spec
+§2.2), so it renders equally well for an in-progress shot or a run pulled back out of the
+database. Runs are duck-typed — this module never imports ``SavedRun``, ``LoadedRun``, or
+``data.models.Run`` — so the same widget serves the cockpit's chart row, Library's session
+detail, and Library's single-run detail (Phase 7); see ``library/run_pane.py``'s docstring for
+why a persisted run needs this rather than a live-state-driven chart.
 """
 
 from __future__ import annotations

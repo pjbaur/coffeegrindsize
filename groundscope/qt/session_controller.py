@@ -27,7 +27,14 @@ needs — path, grind setting, session id, burr set id — into the slot closure
 dispatch time. The active session can be swapped (``start_session`` /
 ``resume_session``) or ended while a shot is in flight, so reading
 ``self._active`` at save time would silently attribute the shot to the wrong
-session and burr set.
+session and burr set. The queued sibling of that hazard is handled by discarding
+``_queue`` whenever the session changes or ends — a queued shot belongs to the
+session it was submitted under, and is never re-attributed to a new one.
+
+Signal-accounting invariant: every path that emits ``shot_queued`` eventually
+emits exactly one terminal signal (``shot_finished`` or ``shot_failed``).
+Discarded shots go out as ``shot_failed`` via :meth:`_discard_queued`, so a UI
+tracking queue depth can decrement on the terminal signals alone.
 """
 
 from __future__ import annotations
@@ -175,6 +182,9 @@ class SessionController(QObject):
             # Touch the columns we rely on while the row is still attached; with
             # expire_on_commit=False they stay readable after the scope closes.
             _ = (row.id, row.burr_set_id)
+        # Queued shots were submitted under the outgoing session; switching away
+        # abandons them rather than re-attributing them to the new one.
+        self._discard_queued("Session changed; queued shot discarded")
         self._active = row
         self._pixel_scale = None  # a new session is uncalibrated
         self._params = None
@@ -186,9 +196,12 @@ class SessionController(QObject):
             row = repository.get_session(session, int(session_id))
             if row is None:
                 raise ValueError(f"Session {session_id} not found")
-            self._active = row
-            self._pixel_scale = row.pixel_scale
-            self._params = self._params_from_session(row)
+            pixel_scale = row.pixel_scale
+            params = self._params_from_session(row)
+        self._discard_queued("Session changed; queued shot discarded")
+        self._active = row
+        self._pixel_scale = pixel_scale
+        self._params = params
         self.session_changed.emit(self._active)
         return self._active
 
@@ -197,13 +210,13 @@ class SessionController(QObject):
             return
         with session_scope(self.session_factory) as session:
             repository.end_session(session, self._active.id)
+        # Queued shots belong to the session just ended and there is no calibration
+        # left to dispatch them with. A shot already in flight still completes and
+        # is saved under its dispatch-time session.
+        self._discard_queued("Session ended; queued shot discarded")
         self._active = None
         self._pixel_scale = None
         self._params = None
-        # Drop anything still queued; those shots belong to the session just ended
-        # and there is no calibration left to dispatch them with. A shot already in
-        # flight still completes and is saved under its dispatch-time session.
-        self._queue.clear()
         self.session_changed.emit(None)
 
     def recalibrate(self, pixel_scale: float, threshold: float, params_json: dict | None) -> None:
@@ -280,9 +293,9 @@ class SessionController(QObject):
         if not self._queue:
             return
         if self._active is None or self._params is None:
-            # The session ended (or was never calibrated) after these paths were
-            # queued. Drop them rather than dispatching with no params.
-            self._queue.clear()
+            # Defensive: the session lifecycle methods already discard the queue,
+            # so this should be unreachable. Drop rather than dispatch with no params.
+            self._discard_queued("No calibrated session; queued shot discarded")
             return
         path = self._queue.pop(0)  # FIFO
         self._busy = True
@@ -344,6 +357,22 @@ class SessionController(QObject):
         if self._queue:
             self._start_next()
 
+    def _discard_queued(self, reason: str) -> None:
+        """Drop every queued path, emitting one terminal signal per discarded shot.
+
+        Keeps signal accounting balanced: every path that emitted ``shot_queued``
+        eventually emits exactly one terminal signal (``shot_finished`` or
+        ``shot_failed``), so a consumer tracking queue depth never strands a
+        pending entry. The queue is cleared before emitting so a consumer that
+        re-enters ``submit_shot`` from its slot is not wiped out.
+        """
+        if not self._queue:
+            return
+        discarded = list(self._queue)
+        self._queue.clear()
+        for path in discarded:
+            self.shot_failed.emit(path, reason)
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
@@ -360,13 +389,24 @@ class SessionController(QObject):
         return params
 
     def _merge_params(self, params_json: dict | None) -> AnalysisParams:
+        """Overlay per-run detection overrides onto the session's params.
+
+        Unknown keys raise rather than being dropped, matching the repository
+        modules' "unknown field is a caller bug" idiom. Silently discarding them
+        would let ``reanalyze_run`` persist a ``params_json`` that contradicts the
+        metrics it stored. Calibration (``pixel_scale`` / ``threshold``) is
+        session-level and deliberately not overridable per run.
+
+        Note the asymmetry with :meth:`_params_from_session`, which tolerates
+        unknown keys: that reads persisted rows, where forward compatibility
+        matters, whereas this validates caller input at an API boundary.
+        """
         base = self._params if self._params is not None else AnalysisParams()
         merged = replace(base)  # copy — never mutate the session's params in place
-        # Same whitelist as _params_from_session: a per-run override tunes detection
-        # but must never clobber the session's calibration (pixel_scale/threshold).
         for key, value in (params_json or {}).items():
-            if key in _SESSION_PARAM_KEYS:
-                setattr(merged, key, value)
+            if key not in _SESSION_PARAM_KEYS:
+                raise ValueError(f"Unknown analysis param: {key!r}. Allowed: {', '.join(_SESSION_PARAM_KEYS)}")
+            setattr(merged, key, value)
         return merged
 
 

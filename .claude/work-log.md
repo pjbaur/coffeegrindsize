@@ -1800,3 +1800,69 @@ Phase 3 code review returned "Needs fixes" (no Critical; 3 Important, 2 Minor). 
 
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3: complete (review fixes applied).
+
+[2026-07-22 02:10] - Phase 3: Re-Review Fixes (queue on session switch, signal balance)
+
+### Context
+Re-review of `ed98052f..9907cf3c` confirmed all six round-1 findings closed (and agreed the
+IMPORTANT 3 pushback was correct). Three new defects raised. Re-review at
+`scratchpad/task-3-rereview.md`.
+
+### Actions Taken
+- `groundscope/qt/session_controller.py`:
+  - **Defect A (Important — silent data corruption):** `start_session` and `resume_session` now
+    discard `_queue`, mirroring `end_session`. Previously only `end_session` cleared it, so a
+    QUEUED shot submitted under session A was dispatched under B after a session switch (the
+    `_start_next` guard only tripped when the new session was *uncalibrated*). This is the queued
+    sibling of round-1's IMPORTANT 1, which only closed the in-flight case.
+    `resume_session` restructured to compute `pixel_scale`/`params` inside the DB scope and assign
+    after, so the discard runs before `_active` is swapped.
+  - **Defect C (Minor):** added `_discard_queued(reason)`, which clears the queue and emits
+    `shot_failed(path, reason)` per dropped path. All four discard sites route through it.
+  - **Defect B (Minor):** `_merge_params` now RAISES `ValueError` on any key outside
+    `_SESSION_PARAM_KEYS` instead of dropping it silently, so the `params_json` persisted by
+    `reanalyze_run` always describes exactly what was applied.
+  - Docstring gained the signal-accounting invariant and the queued half of capture-at-dispatch.
+- `tests/qt/test_session_controller.py` (16 → 18): extended the session-switch regression test with
+  a queued second shot; added `test_resume_session_discards_the_previous_sessions_queue` and
+  `test_every_queued_shot_gets_exactly_one_terminal_signal`; rewrote the reanalyze override test to
+  assert the raise plus "no partial write"; extended the end_session test with the discard signal.
+- `.claude/test-change-log.md`: logged the one rewritten test and the two extended tests.
+
+### Decisions
+- **Defect C signal design: reuse `shot_failed`, not a new `shots_discarded(list[str])`.** The goal
+  is that every `shot_queued` gets exactly one terminal signal. Reusing `shot_failed` makes that
+  hold *structurally* for any consumer already handling the two terminal signals — zero new wiring,
+  so Phase 5/6 cannot reintroduce phantom chips by forgetting to connect a third signal. A
+  dedicated signal would be semantically tidier (a discard is a cancellation, not an error) but
+  would make correct accounting opt-in. Discards are distinguishable by their reason string.
+- **Defect B: reject loudly rather than persist the filtered subset.** Matches the established
+  `repository.update_*` / `create_run` idiom ("Unknown X field: {key}" → `ValueError`) and fixes the
+  provenance contradiction at the root. `_params_from_session` stays *tolerant* of unknown keys —
+  deliberate asymmetry: it reads persisted rows (forward compat matters), `_merge_params` validates
+  caller input at an API boundary.
+- `_discard_queued` clears the list before emitting, so a consumer re-entering `submit_shot` from
+  its slot is not wiped out.
+
+### Issues / Blockers
+- None. Still deferred to the whole-branch review: worker `except Exception` vs `BaseException`.
+- Forward note the re-review raised for Phase 4: `_processed` now holds only COMPLETED shots, so
+  watch-folder dedup must also check `_queue` and the in-flight path, not `_processed` alone.
+
+### Verification
+- Confirmed red-before-green by reverting `session_controller.py` to `9907cf3c`: exactly the 5
+  new/changed tests failed (5 failed, 13 passed).
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_session_controller.py -v`
+  → 18 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → 141 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/test_snapshot.py -q` → 1 passed.
+- `uv run --extra dev ruff check .` → All checks passed; both touched files format-clean.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Whole-branch review, then Phase 4 (watch folder), heeding the `_processed` note above.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3: complete (re-review fixes applied).

@@ -212,7 +212,12 @@ def test_reanalyze_run_updates_metrics(qtbot, controller, burr_set_id, good_imag
     assert reloaded.psd_json is not None
 
 
-def test_reanalyze_run_ignores_calibration_overrides(qtbot, controller, burr_set_id, good_image, session_factory):
+def test_reanalyze_run_rejects_calibration_overrides(qtbot, controller, burr_set_id, good_image, session_factory):
+    """Calibration is session-level: a per-run override must be rejected, not dropped.
+
+    Dropping it silently would persist a params_json that contradicts the metrics
+    actually computed.
+    """
     controller.start_session(burr_set_id)
     _calibrate(controller)
 
@@ -220,15 +225,15 @@ def test_reanalyze_run_ignores_calibration_overrides(qtbot, controller, burr_set
         controller.submit_shot(good_image)
     saved = blocker.args[0]
 
-    # A per-run override must not clobber the session's calibration. Applying
-    # pixel_scale=1.0 would inflate d50 ~10x; threshold=5.0 would find 0 particles.
     override = {**_CALIBRATION_PARAMS, "pixel_scale": 1.0, "threshold": 5.0}
-    with qtbot.waitSignal(controller.session_changed, timeout=10000):
+    with pytest.raises(ValueError, match="pixel_scale"):
         controller.reanalyze_run(saved.id, params_json=override)
 
+    # Rejected before any analysis or write — the stored run is untouched.
     reloaded = load_run(session_factory, saved.id)
-    assert reloaded.n_particles == 2
+    assert reloaded.n_particles == saved.n_particles
     assert reloaded.d50_um == pytest.approx(saved.d50_um)
+    assert reloaded.params_json is None
 
 
 def test_shot_started_fires_and_grind_setting_is_persisted(qtbot, controller, burr_set_id, good_image, session_factory):
@@ -262,18 +267,26 @@ def test_grind_setting_is_captured_at_dispatch(qtbot, controller, burr_set_id, g
 
 
 def test_shot_is_saved_under_its_dispatch_session_not_the_current_one(
-    qtbot, controller, burr_set_id, second_burr_set_id, good_image, session_factory
+    qtbot, controller, burr_set_id, second_burr_set_id, good_image, second_good_image, session_factory
 ):
-    """Switching sessions mid-flight must not re-attribute the in-flight shot."""
+    """Switching sessions must not re-attribute either the in-flight or the queued shot."""
     session_a = controller.start_session(burr_set_id)
     _calibrate(controller)
-    controller.submit_shot(good_image)
+    controller.submit_shot(good_image)  # in flight under A
+    controller.submit_shot(second_good_image)  # queued under A
 
-    # Switch to a different session (and burr set) while the shot is still running.
-    # The queued slot cannot run until the event loop spins below, so this is
-    # deterministic rather than timing-dependent.
+    discarded: list[str] = []
+    controller.shot_failed.connect(lambda path, _msg: discarded.append(path))
+
+    # Switch to a different session (and burr set) while the first shot is still
+    # running. The queued slot cannot run until the event loop spins below, so this
+    # is deterministic rather than timing-dependent.
     session_b = controller.start_session(second_burr_set_id)
     assert session_b.id != session_a.id
+
+    # A's queued shot is abandoned, not dispatched under B.
+    assert controller._queue == []
+    assert discarded == [second_good_image]
 
     with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
         pass
@@ -287,6 +300,33 @@ def test_shot_is_saved_under_its_dispatch_session_not_the_current_one(
         assert repository.session_runs(session_db, session_b.id) == []
 
 
+def test_resume_session_discards_the_previous_sessions_queue(
+    qtbot, controller, burr_set_id, good_image, second_good_image, session_factory
+):
+    """resume_session is the single-action route into the swapped-session hazard."""
+    session_b = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    session_a = controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    controller.submit_shot(good_image)  # in flight under A
+    controller.submit_shot(second_good_image)  # queued under A
+
+    discarded: list[str] = []
+    controller.shot_failed.connect(lambda path, _msg: discarded.append(path))
+
+    controller.resume_session(session_b.id)
+    assert controller._queue == []
+    assert discarded == [second_good_image]
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        pass
+    assert blocker.args[0].session_id == session_a.id
+
+    with session_scope(session_factory) as session_db:
+        assert repository.session_runs(session_db, session_b.id) == []
+
+
 def test_end_session_clears_queue_and_inflight_shot_keeps_its_session(
     qtbot, controller, burr_set_id, good_image, second_good_image, session_factory
 ):
@@ -296,9 +336,14 @@ def test_end_session_clears_queue_and_inflight_shot_keeps_its_session(
     controller.submit_shot(second_good_image)  # queued
     assert controller._queue == [second_good_image]
 
+    discarded: list[tuple[str, str]] = []
+    controller.shot_failed.connect(lambda path, msg: discarded.append((path, msg)))
+
     controller.end_session()
-    # Queued shots are dropped rather than dispatched with _params=None.
+    # Queued shots are dropped rather than dispatched with _params=None, and each
+    # dropped shot still gets a terminal signal so queue-depth accounting balances.
     assert controller._queue == []
+    assert discarded == [(second_good_image, "Session ended; queued shot discarded")]
 
     # The in-flight shot still completes, attributed to its dispatch-time session.
     with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
@@ -309,6 +354,33 @@ def test_end_session_clears_queue_and_inflight_shot_keeps_its_session(
     with session_scope(session_factory) as session_db:
         runs = repository.session_runs(session_db, session.id)
     assert len(runs) == 1  # the queued shot never ran
+
+
+def test_every_queued_shot_gets_exactly_one_terminal_signal(
+    qtbot, controller, burr_set_id, good_image, second_good_image
+):
+    """Phase 5/6 track queue depth as shot_queued +1, terminal -1; it must balance."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    queued: list[str] = []
+    terminal: list[str] = []
+    controller.shot_queued.connect(queued.append)
+    controller.shot_failed.connect(lambda path, _msg: terminal.append(path))
+    controller.shot_finished.connect(lambda _saved: terminal.append("finished"))
+
+    controller.submit_shot(good_image)  # dispatched immediately, never queued
+    controller.submit_shot(second_good_image)  # queued
+    assert queued == [second_good_image]
+
+    controller.end_session()
+    # The queued shot got its terminal signal instead of hanging pending forever.
+    assert terminal == [second_good_image]
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000):
+        pass
+    assert terminal == [second_good_image, "finished"]
+    assert controller._busy is False
 
 
 def test_db_write_runs_on_the_main_thread(qtbot, controller, burr_set_id, good_image, monkeypatch):

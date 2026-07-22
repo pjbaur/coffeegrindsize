@@ -103,3 +103,90 @@
 
 ### Follow-up Required
 - None for Phase G.
+
+[2026-07-22 02:00] - Test Change: test_reanalyze_run_ignores_calibration_overrides → test_reanalyze_run_rejects_calibration_overrides
+
+### Original Behavior
+- Asserted that `reanalyze_run(run_id, {**params, "pixel_scale": 1.0, "threshold": 5.0})`
+  **silently ignored** the calibration keys: the run's metrics were recomputed with the session's
+  calibration and `d50_um` stayed unchanged.
+- It did not fail. It was rewritten because the requirement changed, not because it broke.
+- File: `tests/qt/test_session_controller.py`
+
+### Change Made
+- Renamed and re-pointed: the call is now wrapped in
+  `pytest.raises(ValueError, match="pixel_scale")`, plus new assertions that the stored run is
+  completely untouched (`n_particles`, `d50_um` unchanged, `params_json is None`) — proving the
+  rejection happens before any analysis or DB write.
+- Driven by re-review Defect B (`scratchpad/task-3-rereview.md`): `_merge_params` filtered
+  non-whitelisted keys silently, so `reanalyze_run` persisted a `params_json` claiming
+  `pixel_scale: 1.0` while the metrics were computed with the session's calibration. The stored
+  provenance contradicted the stored metrics.
+- Implementation changed first: `_merge_params` now raises `ValueError` on any key outside
+  `_SESSION_PARAM_KEYS`, matching the `repository.update_*` "unknown field is a caller bug" idiom.
+
+### Justification
+- **Fixing the test, not hiding a bug.** The old assertion encoded behavior that was itself the
+  defect: silently dropping caller input. The reviewer flagged the silent drop as a (lesser) bug
+  in its own right, and the fix was to make the contract explicit.
+- Both the old and new tests protect the same underlying property — session calibration is never
+  overridden per run. The new one additionally guarantees the caller learns about it and that no
+  partial write occurs.
+
+### Risk Assessment
+- Could this hide a real bug? No. The new test is strictly stronger: the old one passed whether
+  the bad keys were dropped *or* correctly rejected; the new one only passes on rejection, and
+  additionally pins "no partial write".
+- Newly untested: nothing. Whitelisted-only overrides remain covered by
+  `test_reanalyze_run_updates_metrics`, which is unchanged.
+- Behavior change for callers: `reanalyze_run` now raises on unknown/calibration keys instead of
+  ignoring them. No production caller exists yet (the inspect drawer lands in Phase 6), so no
+  caller had to be updated.
+
+### Linked Code Changes
+- `groundscope/qt/session_controller.py::_merge_params` — raises `ValueError` on keys outside
+  `_SESSION_PARAM_KEYS`; docstring records why it is strict while `_params_from_session` stays
+  tolerant (caller input vs. persisted rows).
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- Phase 6 must pass only detection-tuning keys to `reanalyze_run`; the raised message lists the
+  allowed set.
+
+---
+
+[2026-07-22 02:05] - Test Change: two Phase 3 tests extended (assertions added, none removed)
+
+### Original Behavior
+- `test_shot_is_saved_under_its_dispatch_session_not_the_current_one` covered only an **in-flight**
+  shot when the session was switched.
+- `test_end_session_clears_queue_and_inflight_shot_keeps_its_session` asserted `_queue == []` after
+  `end_session` but nothing about signals.
+- Both passed; neither was failing.
+- File: `tests/qt/test_session_controller.py`
+
+### Change Made
+- First test: added a **queued** second shot and assertions that it is discarded rather than
+  dispatched under the new session (re-review Defect A).
+- Second test: added an assertion that the discarded queued shot emits
+  `shot_failed(path, "Session ended; queued shot discarded")` (re-review Defect C).
+- Purely additive — no existing assertion was weakened, changed, or removed.
+
+### Justification
+- Both defects were reachable and untested; the additions close coverage gaps the re-review
+  identified. Verified genuinely red against the pre-fix implementation (commit `9907cf3c`).
+
+### Risk Assessment
+- Could this hide a real bug? No — assertions were only added.
+
+### Linked Code Changes
+- `groundscope/qt/session_controller.py` — `_discard_queued()` helper; `start_session` /
+  `resume_session` / `end_session` / `_start_next` guard all route through it.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
@@ -20,7 +21,7 @@ from sqlalchemy.orm import selectinload
 from groundscope.core.metrics import DistributionMetrics, compute_distribution_metrics
 from groundscope.data import repository
 from groundscope.data.db import session_scope
-from groundscope.data.models import BurrSet, Grinder
+from groundscope.data.models import BurrSet, Grinder, Session
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog, NewRunDialog
 from groundscope.qt.dialogs.new_session import NewSessionDialog
@@ -29,7 +30,7 @@ from groundscope.qt.session_controller import SessionController
 from groundscope.qt.session_view import SessionView
 from groundscope.qt.widgets.image_viewer import ViewerMode
 from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
-from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN
+from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN, NODE_SESSION
 
 
 class MainWindow(QMainWindow):
@@ -162,8 +163,6 @@ class MainWindow(QMainWindow):
         self.controller.error_occurred.connect(self._show_error)
         library.histogram.status_requested.connect(self.statusBar().showMessage)
         library.histogram.error_requested.connect(self._show_error)
-        library.sidebar.new_analysis_requested.connect(self._choose_image)
-        library.sidebar.image_dropped.connect(self._load_image_path)
         library.sidebar.new_grinder_requested.connect(self._new_grinder)
         library.sidebar.new_burr_set_requested.connect(self._new_burr_set)
         library.sidebar.new_run_requested.connect(self._save_report)
@@ -175,7 +174,7 @@ class MainWindow(QMainWindow):
         library.sidebar.favorite_toggle_requested.connect(self._toggle_favorite)
         library.sidebar.delete_requested.connect(self._delete_collection_item)
         library.sidebar.rename_requested.connect(self._rename_requested)
-        library.sidebar.advanced_settings_changed.connect(self._apply_advanced_settings)
+        library.sidebar.resume_session_requested.connect(self._resume_session)
         library.image_viewer.region_polygon_selected.connect(self.controller.set_region_polygon)
         library.image_viewer.erase_requested.connect(self.controller.erase_in_circle)
         library.image_viewer.reference_line_selected.connect(self._reference_line_selected)
@@ -270,16 +269,6 @@ class MainWindow(QMainWindow):
     def _export(self) -> None:
         self.statusBar().showMessage("Export is not available yet")
 
-    def _choose_image(self) -> None:
-        path, _selected_filter = QFileDialog.getOpenFileName(
-            self,
-            "Open Image",
-            "",
-            "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)",
-        )
-        if path:
-            self._load_image_path(path)
-
     def _load_image_path(self, path: str) -> None:
         self.controller.load_image(path)
 
@@ -309,7 +298,10 @@ class MainWindow(QMainWindow):
         with session_scope(self.controller.session_factory) as session:
             stmt = (
                 select(Grinder)
-                .options(selectinload(Grinder.burr_sets).selectinload(BurrSet.runs))
+                .options(
+                    selectinload(Grinder.burr_sets).selectinload(BurrSet.runs),
+                    selectinload(Grinder.burr_sets).selectinload(BurrSet.sessions).selectinload(Session.runs),
+                )
                 .order_by(Grinder.name)
             )
             grinders = list(session.scalars(stmt))
@@ -317,6 +309,10 @@ class MainWindow(QMainWindow):
                 grinder.burr_sets.sort(key=lambda burr_set: burr_set.created_at)
                 for burr_set in grinder.burr_sets:
                     burr_set.runs.sort(key=lambda run: run.captured_at, reverse=True)
+                    # Newest first: set_collections treats position 0 as the resumable session.
+                    burr_set.sessions.sort(key=lambda sess: sess.started_at, reverse=True)
+                    for sess in burr_set.sessions:
+                        sess.runs.sort(key=lambda run: run.captured_at, reverse=True)
             self.library_view.sidebar.set_collections(grinders)
 
     def _show_all_samples(self) -> None:
@@ -428,14 +424,64 @@ class MainWindow(QMainWindow):
         self._refresh_sidebar()
         self.statusBar().showMessage("Collection item deleted")
 
-    def _rename_requested(self, _kind: str, _item_id: int) -> None:
-        self.statusBar().showMessage("Rename is not available yet")
+    def _rename_requested(self, kind: str, item_id: int) -> None:
+        current_name = self._current_rename_value(kind, item_id)
+        if current_name is None:
+            # Unknown id, or a kind with no rename affordance (runs: their label is derived,
+            # not stored — the sidebar never sends this signal for them, but stay a no-op if it
+            # ever does).
+            return
+        prompt = {NODE_GRINDER: "Grinder name", NODE_BURR_SET: "Burr set name", NODE_SESSION: "Bean"}.get(kind, "Name")
+        new_value, accepted = QInputDialog.getText(self, "Rename", prompt, text=current_name)
+        if not accepted:
+            return
+        new_value = new_value.strip()
+        if not new_value:
+            return
+        previous_selection = self.library_view.sidebar.selected_node()
+        try:
+            with session_scope(self.controller.session_factory) as session:
+                if kind == NODE_GRINDER:
+                    repository.update_grinder(session, item_id, name=new_value)
+                elif kind == NODE_BURR_SET:
+                    repository.update_burr_set(session, item_id, name=new_value)
+                elif kind == NODE_SESSION:
+                    repository.update_session(session, item_id, bean=new_value)
+                else:
+                    return
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        self._refresh_sidebar()
+        if previous_selection is not None and previous_selection.id is not None:
+            self.library_view.sidebar.select_node(previous_selection.kind, previous_selection.id)
+        self.statusBar().showMessage("Renamed")
 
-    def _apply_advanced_settings(self, values: dict) -> None:
-        for key, value in values.items():
-            setattr(self.controller.state.params, key, value)
-        self.controller.emit_state_changed()
-        self.controller.emit_statistics_changed()
+    def _current_rename_value(self, kind: str, item_id: int) -> str | None:
+        """Fetch the field a rename dialog should prefill and write back for ``kind``.
+
+        Sessions have no ``name`` column; the redesign renames a session by editing its
+        ``bean`` instead (the field that best identifies "which session" in the tree label).
+        """
+        with session_scope(self.controller.session_factory) as session:
+            if kind == NODE_GRINDER:
+                grinder = repository.get_grinder(session, item_id)
+                return None if grinder is None else grinder.name
+            if kind == NODE_BURR_SET:
+                burr_set = repository.get_burr_set(session, item_id)
+                return None if burr_set is None else burr_set.name
+            if kind == NODE_SESSION:
+                sess = repository.get_session(session, item_id)
+                return None if sess is None else (sess.bean or "")
+            return None
+
+    def _resume_session(self, session_id: int) -> None:
+        try:
+            self.session_controller.resume_session(session_id)
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        self._set_mode(SESSION)
 
     def _run_saved(self, _saved) -> None:  # noqa: ANN001
         self._refresh_sidebar()

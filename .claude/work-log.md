@@ -2889,3 +2889,96 @@ rebuild) is deferred to 7b by the team lead.
   `ruff check .` clean; `ruff format --check` clean on all 12 touched files (10 pre-existing
   unformatted files elsewhere in the repo are untouched); `from groundscope.qt.app import main`
   imports; `git diff groundscope/core groundscope/analysis` empty.
+
+---
+
+[2026-07-22 21:10] - Phase 7b-1: Library Sidebar
+
+### Context
+Phase 7b (Library mode) split in two; this is 7b-1, the sidebar (spec §3/§4). 7b-2 will build the
+detail panes beside it. Scope: `groundscope/qt/widgets/sidebar.py` plus the `main_window.py`
+wiring it needs; `session_view.py` / `session_controller.py` off-limits.
+
+### Actions Taken
+- **7b-1.1 (strip removed affordances)** — removed `+ New Analysis` button, embedded
+  `ImportDropCard`, "Advanced Settings" disclosure + `AdvancedSettingsPanel` from `Sidebar`, and
+  the `new_analysis_requested` / `image_dropped` / `advanced_settings_changed` signals. Both
+  classes were deleted outright (see Decisions — nothing outside `sidebar.py` imported them).
+  Removed the matching `MainWindow` connections and the now-dead `_choose_image` /
+  `_apply_advanced_settings` handlers. Also dropped the "New Analysis" entry from the
+  All-Samples/Favorites context menu (same removed feature).
+- **7b-1.2 (Session level)** — added `NODE_SESSION`, `session_selected(int)`, and
+  `NODE_LATEST_SESSION_ROLE`. `set_collections` now nests Grinder → Burr Set → Session → Run;
+  legacy runs (`session_id IS NULL`) stay direct children of their burr set, sitting beside the
+  session nodes. Session label = `date · bean · target · N shots`, degrading cleanly when bean or
+  target is absent (verified no `"None"` ever lands in the string). `MainWindow._refresh_sidebar`
+  now eager-loads `BurrSet.sessions` and `Session.runs` and sorts both newest-first, same pattern
+  as the existing `burr_set.runs` sort.
+- **7b-1.3 (Resume Session)** — "Resume Session" on the session context menu, enabled only when
+  the session is position-0 in its burr set's (caller-sorted, newest-first) session list;
+  disabled with a tooltip otherwise (spec: "only the most recent session ... is resumable").
+  Wired to `SessionController.resume_session(id)` then `_set_mode(SESSION)` in
+  `MainWindow._resume_session`.
+- **7b-1.4 (Rename)** — `MainWindow._rename_requested` now does `QInputDialog.getText` prefilled
+  with the current value, then `update_grinder` / `update_burr_set` / `update_session`. Empty or
+  cancelled input is a no-op (checked before any write). Selection is restored after the tree
+  rebuild via a new `Sidebar.select_node(kind, id)`.
+- **7b-1.5 (tests)** — extended `tests/qt/test_sidebar.py` in place (14 new tests; not split into
+  a second file — stayed a manageable size). Covers: 4-level nesting, legacy-run placement (both
+  a hand-built-fixture unit test and an end-to-end one through the real `MainWindow` eager-load
+  query), session label rendering + degradation, the active-session dynamic property, resume
+  gating (newest enabled / older disabled), rename for all three kinds, whitespace/cancel no-ops,
+  and absence of the removed affordances.
+- Files: `groundscope/qt/widgets/sidebar.py`, `groundscope/qt/main_window.py`,
+  `resources/styles/groundscope.qss`, `tests/qt/test_sidebar.py`.
+
+### Decisions
+- **Active-session marker is a QLabel index widget, not a QStandardItem property.**
+  `QStandardItem` is not a `QObject` and cannot carry a Qt dynamic property or be matched by QSS.
+  Session rows get `tree.setIndexWidget(index, label)` where `label` has
+  `setProperty("sessionActive", ended_at is None)` and `objectName("SessionRow")`; QSS adds
+  `QLabel#SessionRow[sessionActive="true"] { color: #3F7D3F; font-weight: 600; }` (reusing the
+  green already used for "on" states, e.g. the calibration chip) plus a `background: transparent`
+  rule so the label doesn't paint over the tree's own selection highlight. This keeps the
+  "dynamic property + QSS, never hard-coded colour" convention intact for the one place in this
+  codebase where the styled thing is a view row rather than a widget.
+- **Resume gating uses "most recent by `started_at`", not "`ended_at IS NULL`".**
+  `SessionController.resume_session` doesn't require or restore an ended session's `ended_at`; the
+  spec's gate is explicitly "most recent for its burr set", a different condition from "active".
+  `NODE_LATEST_SESSION_ROLE` is set from the caller's list position (position 0), matching
+  `repository.list_sessions`' `started_at DESC` ordering — `set_collections` does not re-sort
+  sessions itself, same division of labour as the pre-existing `burr_set.runs` sort in
+  `MainWindow._refresh_sidebar`.
+- **Session rename edits `bean`.** Sessions have no `name` column; `bean` is the field that
+  identifies "which session" in the tree label, so it's what the rename dialog edits (prompt
+  reads "Bean", not "Name").
+- **`ImportDropCard` / `AdvancedSettingsPanel` deleted, not just unused.** Grepped
+  `tests/` + `groundscope/` for both class names and all three removed signal names before
+  editing; only `sidebar.py` and `main_window.py` referenced them (see
+  `.claude/test-change-log.md`, "none required" entry — no test asserted on them either, so
+  nothing needed migrating).
+- Run count in the session label counts all runs under the session, including excluded ones — a
+  session's shot count is "how many shots were fired," not "how many currently count toward the
+  trend."
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 7b-2: detail panes beside this sidebar (Run / Session / Burr Set / Grinder / All-Samples /
+  Favorites views per spec §3). `LibraryView` still hosts the pre-redesign
+  viewer+histogram+metric-cards layout verbatim; that's 7b-2's to replace.
+- I-5 from the 7a review pass (`rebuild_rail` keyed off `session_id != self._session_id` inside
+  `_on_session_changed`) is still open — out of scope here since it lives in `session_view.py` /
+  `session_controller.py`, both off-limits for 7b-1.
+
+### Plan Tracking
+- Phase 7b-1 (Library Sidebar) of the Session Cockpit redesign
+  (`docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md` §3/§4). Gate: `tests/qt/`
+  → 203 passed; full suite → **310 passed** (296 baseline + 14 new), run 3x, 0 failures;
+  `ruff check .` clean; `ruff format --check` clean on all 4 touched files;
+  `from groundscope.qt.app import main` imports; `git diff groundscope/core groundscope/analysis`
+  empty.

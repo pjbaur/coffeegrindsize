@@ -531,3 +531,45 @@ pins "one discarded shot produces exactly one status message naming its cause".
 
 ### Follow-up Required
 - None. Five tests were added in the same pass pinning the review's other findings.
+
+---
+
+[2026-07-22 21:10] - Test Change: none required — removed-affordance audit (Phase 7b-1)
+
+### Original Behavior
+Phase 7b-1's brief (spec §1/§3) removes three sidebar affordances: the "+ New Analysis" button,
+the embedded `ImportDropCard`, and the "Advanced Settings" disclosure + `AdvancedSettingsPanel`,
+along with their signals (`new_analysis_requested`, `image_dropped`, `advanced_settings_changed`).
+The brief required checking for tests asserting on these before touching anything, and logging
+either the migration or the deletion.
+
+### Change Made
+None. `grep -rln` for `new_analysis_requested|image_dropped|advanced_settings_changed|
+advanced_button|advanced_panel|drop_card|ImportDropCard|AdvancedSettingsPanel|
+new_analysis_button` across `tests/` and `groundscope/` returned matches only inside
+`groundscope/qt/main_window.py` and `groundscope/qt/widgets/sidebar.py` themselves — the two
+files being edited. No test in the suite (`tests/qt/test_sidebar.py` or elsewhere) asserted on
+any of these symbols, so there was nothing to migrate and nothing to delete. A new test,
+`test_removed_affordances_are_gone` (`tests/qt/test_sidebar.py`), was added to cover the gap
+going forward (asserts the attributes and signals are absent and `findChildren(QPushButton)` /
+`findChildren(QToolButton)` are empty on a fresh `Sidebar()`).
+
+### Justification
+Confirmed by search before editing, per the brief's "check first" instruction. Recorded here so
+review does not have to re-derive that the affordance removal had no existing-test blast radius.
+
+### Risk Assessment
+- Could this hide a bug? No test was touched, so nothing was weakened. The new test is strictly
+  additive coverage.
+
+### Linked Code Changes
+- `groundscope/qt/widgets/sidebar.py`: `new_analysis_button`, `drop_card`, `advanced_button`,
+  `advanced_panel`, `ImportDropCard`, `AdvancedSettingsPanel`, and the three signals removed.
+- `groundscope/qt/main_window.py`: the four connections into those signals, `_choose_image`, and
+  `_apply_advanced_settings` removed.
+
+### Decision
+- ✅ Valid test correction (no-op — nothing needed changing)
+
+### Follow-up Required
+- None.

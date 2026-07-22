@@ -1595,3 +1595,78 @@ core analysis changes.
 
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 1 (data layer): complete.
+
+[2026-07-22 10:48] - Phase 2: PSD Snapshot + Save Path
+
+### Context
+Plan `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 2. Persist a binned
+mass-weighted PSD snapshot per run and thread `session_id`/`excluded`/`params_json` through the
+save path. Builds on Phase 1's `sessions` table / additive `runs` columns / `ensure_schema`
+(already merged). No core analysis edits.
+
+### Actions Taken
+- `groundscope/core/psd.py` — new module, `psd_snapshot(state) -> dict | None`. Reuses the
+  private `_histogram_data`/`_histogram_bins` helpers from `groundscope.core.controller`
+  (accepted decision — not duplicated, not made public) to build a headless (numpy-only, no
+  matplotlib `Figure`) `{"edges_um": [...], "mass_frac": [...]}` snapshot with `HistogramOptions
+  (histogram_type="Mass vs Diameter", x_log=True)`. Guard added at the top —
+  `if state.nclusters is None or state.params.pixel_scale is None: return None` — so an
+  empty/unanalyzed state returns `None` instead of `psd_snapshot` propagating
+  `_histogram_data`'s `ControllerError`. Also returns `None` when there are no finite particles /
+  zero total mass.
+- `groundscope/core/__init__.py` — re-exported `psd_snapshot` alongside the other core exports
+  (optional per brief, added for symmetry).
+- `groundscope/qt/run_lifecycle.py`:
+  - `run_metrics_payload` now includes `"psd_json": psd_snapshot(state)`.
+  - `save_current_run` gained three new keyword params — `session_id: int | None = None`,
+    `excluded: bool = False`, `params_json: dict | None = None` — folded into `payload` before
+    the existing None-filter (so `excluded=False` survives the filter, `session_id=None` /
+    `params_json=None` / `psd_json=None` are omitted, matching existing None-filter behavior).
+  - `SavedRun` / `LoadedRun` (frozen dataclasses) each gained four new fields with defaults,
+    appended after the existing fields: `session_id: int | None = None`, `excluded: bool = False`,
+    `params_json: dict | None = None`, `psd_json: dict | None = None`.
+  - `_saved_run_from_model` / `_loaded_run_from_model` updated to copy the four new columns off
+    the ORM row (`bool(run.excluded)` coercion).
+  - `default_qt_session_factory` now calls `ensure_schema(engine)` instead of `init_schema(engine)`
+    (imported from `groundscope.data.db`) so existing user DBs pick up the Phase 1 columns on
+    launch; removed the now-unused `init_schema` import from this module (still importable from
+    `db.py` for other callers/tests, per brief).
+- `tests/core/test_psd.py` — new file (3 tests): `psd_snapshot` on a real two-circle pipeline run
+  (edges/mass_frac length relation, mass fractions sum to ~1, edges strictly ascending and in µm),
+  `psd_snapshot` returns `None` on a fresh empty `AnalysisState()`, and an optional round-trip test
+  seeding a grinder/burr_set/session via the in-memory `session_factory` fixture then asserting
+  `save_current_run(..., session_id=...)` → `load_run` preserves `session_id` and `psd_json`.
+
+### Decisions
+- Chose the return-`None` contract for `psd_snapshot` on empty state (per brief) rather than
+  letting `ControllerError` propagate — callers (the save path) want a safe snapshot rather than
+  a pipeline-precondition exception, and `save_current_run` already independently guards on
+  `state.nclusters is None`.
+- Did not touch `groundscope/analysis/*` or `core/controller.py`/`state.py`/`metrics.py` — only
+  imported the two private histogram helpers from `controller.py`, per the accepted decision.
+
+### Issues / Blockers
+- None. `tests/core/test_psd.py` failed collection (`ModuleNotFoundError`) before `core/psd.py`
+  existed, confirming red before green.
+
+### Verification
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/core/ tests/data/ -v` → 64 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → 123 passed (120 baseline + 3 new).
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/test_snapshot.py -v` → 1 passed
+  (golden snapshot unaffected, core untouched).
+- `uv run --extra dev ruff check .` → All checks passed.
+- `uv run --extra dev ruff format --check groundscope/core/psd.py groundscope/qt/run_lifecycle.py
+  tests/core/test_psd.py` → format-clean (ran `ruff format` once to collapse a long test
+  signature onto one line; re-verified `--check` clean and full suite still green after).
+- No existing test modified/deleted/relaxed — `.claude/test-change-log.md` unchanged.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase 3+ (per the Session Cockpit plan): Qt UI wiring for sessions (create/end session,
+  exclude-run toggle, PSD overlay rendering from `psd_json`), watch-folder ingestion.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 2 (PSD snapshot + save path):
+  complete.

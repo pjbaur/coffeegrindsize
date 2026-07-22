@@ -12,9 +12,16 @@ from typing import Any
 from sqlalchemy.orm import Session, sessionmaker
 
 from groundscope.core.metrics import compute_distribution_metrics, distribution_tag, quality_score
+from groundscope.core.psd import psd_snapshot
 from groundscope.core.state import AnalysisState
 from groundscope.data import repository, storage
-from groundscope.data.db import create_engine_for, default_db_path, get_session_factory, init_schema, session_scope
+from groundscope.data.db import (
+    create_engine_for,
+    default_db_path,
+    ensure_schema,
+    get_session_factory,
+    session_scope,
+)
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,10 @@ class SavedRun:
     quality_score: int | None
     quality_label: str | None
     distribution_tag: str | None
+    session_id: int | None = None
+    excluded: bool = False
+    params_json: dict | None = None
+    psd_json: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -65,12 +76,16 @@ class LoadedRun:
     quality_score: int | None
     quality_label: str | None
     distribution_tag: str | None
+    session_id: int | None = None
+    excluded: bool = False
+    params_json: dict | None = None
+    psd_json: dict | None = None
 
 
 def default_qt_session_factory() -> sessionmaker[Session]:
     """Create the default SQLite-backed session factory and ensure schema exists."""
     engine = create_engine_for(default_db_path())
-    init_schema(engine)
+    ensure_schema(engine)
     return get_session_factory(engine)
 
 
@@ -89,6 +104,7 @@ def run_metrics_payload(state: AnalysisState) -> dict[str, Any]:
         "quality_score": int(score),
         "quality_label": score_label,
         "distribution_tag": distribution_tag(metrics.d50_um),
+        "psd_json": psd_snapshot(state),
     }
 
 
@@ -103,6 +119,9 @@ def save_current_run(
     dose_g: float | None = None,
     notes: str | None = None,
     favorite: bool = False,
+    session_id: int | None = None,
+    excluded: bool = False,
+    params_json: dict | None = None,
 ) -> SavedRun:
     """Copy the current image into app storage and create a run row."""
     if state.nclusters is None:
@@ -117,6 +136,9 @@ def save_current_run(
         "dose_g": dose_g,
         "notes": notes,
         "favorite": bool(favorite),
+        "session_id": session_id,
+        "excluded": bool(excluded),
+        "params_json": params_json,
         **run_metrics_payload(state),
     }
     payload = {key: value for key, value in payload.items() if value is not None}
@@ -171,6 +193,10 @@ def _saved_run_from_model(run: Any) -> SavedRun:
         quality_score=run.quality_score,
         quality_label=run.quality_label,
         distribution_tag=run.distribution_tag,
+        session_id=run.session_id,
+        excluded=bool(run.excluded),
+        params_json=run.params_json,
+        psd_json=run.psd_json,
     )
 
 
@@ -195,6 +221,10 @@ def _loaded_run_from_model(run: Any) -> LoadedRun:
         quality_score=run.quality_score,
         quality_label=run.quality_label,
         distribution_tag=run.distribution_tag,
+        session_id=run.session_id,
+        excluded=bool(run.excluded),
+        params_json=run.params_json,
+        psd_json=run.psd_json,
     )
 
 

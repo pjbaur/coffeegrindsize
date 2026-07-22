@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QPoint, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
@@ -16,10 +16,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from groundscope.qt import theme
+
 NODE_KIND_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 NODE_ID_ROLE = int(Qt.ItemDataRole.UserRole) + 2
 NODE_OBJECT_ROLE = int(Qt.ItemDataRole.UserRole) + 3
 NODE_LATEST_SESSION_ROLE = int(Qt.ItemDataRole.UserRole) + 4
+NODE_ACTIVE_ROLE = int(Qt.ItemDataRole.UserRole) + 5
 
 NODE_ALL_SAMPLES = "all_samples"
 NODE_FAVORITES = "favorites"
@@ -114,8 +117,8 @@ class Sidebar(QFrame):
                     # repository.list_sessions does); position 0 is then "most recent",
                     # the only session the context menu offers to resume.
                     session_item.setData(position == 0, NODE_LATEST_SESSION_ROLE)
+                    _mark_active_session(session_item, session_obj)
                     burr_item.appendRow(session_item)
-                    self.tree.setIndexWidget(session_item.index(), _session_row_widget(session_obj))
                     for run in _iter_children(session_obj, "runs"):
                         session_item.appendRow(self._make_item(_run_label(run), NODE_RUN, _object_id(run), run))
                 # Legacy runs predate the session level and keep NULL session_id; they still
@@ -359,20 +362,32 @@ def _format_number(value: float) -> str:
     return str(int(number)) if number == int(number) else f"{number:g}"
 
 
-def _session_row_widget(session_obj: Any) -> QLabel:
-    """Render a session row's label outside the model so its "active" state can be a QSS
-    dynamic property instead of a hard-coded color (see ``mode_switch.py`` / ``shot_rail.py``
-    for the same convention). ``QStandardItem`` is not a ``QObject`` and cannot carry one
-    itself, so the index gets a small label widget in its place.
+def _mark_active_session(session_item: QStandardItem, session_obj: Any) -> None:
+    """Mark an active session (``ended_at IS NULL``) directly on its item.
+
+    An earlier version of this rendered each session row with a ``QLabel`` set via
+    ``tree.setIndexWidget()`` so the "active" look could be a QSS dynamic property, the
+    convention used elsewhere in this codebase (``mode_switch.py`` / ``shot_rail.py``).
+    ``QStandardItem`` is not a ``QObject`` and cannot carry a Qt property, but a per-row widget
+    turned out to be the wrong way to work around that: ``set_collections`` rebuilds the whole
+    tree on every collection-mutating action (``QStandardItemModel.clear()`` does not release
+    widgets attached via ``setIndexWidget``), leaking every session row's widget on every
+    refresh. Items are cheap and are recreated fresh on every rebuild, so styling one directly —
+    a data role for tests plus a bold, themed foreground for the look — needs no cleanup step at
+    all.
     """
-    label = QLabel(_session_label(session_obj))
-    label.setObjectName("SessionRow")
-    label.setProperty("sessionActive", getattr(session_obj, "ended_at", None) is None)
-    label.setContentsMargins(2, 0, 2, 0)
-    return label
+    is_active = getattr(session_obj, "ended_at", None) is None
+    session_item.setData(is_active, NODE_ACTIVE_ROLE)
+    if not is_active:
+        return
+    font = session_item.font()
+    font.setBold(True)
+    session_item.setFont(font)
+    session_item.setForeground(QColor(theme.SUCCESS))
 
 
 __all__ = [
+    "NODE_ACTIVE_ROLE",
     "NODE_ALL_SAMPLES",
     "NODE_BURR_SET",
     "NODE_FAVORITES",

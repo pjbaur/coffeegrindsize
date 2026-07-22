@@ -573,3 +573,71 @@ review does not have to re-derive that the affordance removal had no existing-te
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 22:05] - Test Change: `test_active_session_carries_a_dynamic_property_not_a_hardcoded_color`
+
+### Original Behavior
+Committed in `87f351bb` (Phase 7b-1). Built two sessions, called `set_collections`, then asserted
+`sidebar.tree.indexWidget(item.index()).property("sessionActive")` was `True`/`False` — checking
+a Qt dynamic property on a `QLabel` that `set_collections` attached to each session row via
+`tree.setIndexWidget()`.
+
+### Change Made
+Renamed to `test_active_session_carries_a_data_role_not_a_hardcoded_color`. Replaced the
+`indexWidget(...).property("sessionActive")` assertions with
+`item.data(NODE_ACTIVE_ROLE)` and `item.font().bold()` on the `QStandardItem` directly (no widget
+involved). File: `tests/qt/test_sidebar.py`.
+
+### Justification
+Review of `87f351bb` (`task-7b1-review.md`, Important #1) found and empirically confirmed a real
+resource leak: `QStandardItemModel.clear()` (called at the top of every `set_collections()`, which
+`_refresh_sidebar()` runs from 7 `MainWindow` call sites — startup, new grinder/burr-set/run,
+delete, rename, run-saved) does not release widgets attached via `setIndexWidget()`. Reviewer's
+repro: 3 rebuilds of a 3-row tree left 9 live, orphaned `QLabel`s under the tree's viewport, 0
+released — every collection-mutating action leaked every session row currently on screen. The fix
+(`groundscope/qt/widgets/sidebar.py`, `_mark_active_session`) stops attaching a widget per row at
+all; the "active" look is now a data role (`NODE_ACTIVE_ROLE`) plus `QStandardItem.setFont`/
+`setForeground` driven from `theme.SUCCESS`, set directly on the item at construction, with no
+lifecycle to leak. The old test's assertions describe a mechanism (index-widget + Qt property)
+that no longer exists after the fix, so the test has to change along with the implementation it
+was pinning — this is the CLAUDE.md "requirement changed" / "the test is testing removed
+mechanics" case, not a weakening. The replacement asserts the same two facts the original did
+(active session marked, ended session not) via the new mechanism, and is not looser: it adds a
+`font().bold()` check the original didn't have.
+
+### Risk Assessment
+- Could this hide a bug? No. The new assertions are for the identical two states
+  (active / not-active) the old ones checked, on the same two fixture sessions, and add an
+  assertion (bold font) rather than dropping one. Nothing about "does the active session look
+  different" became untestable — it's tested through the item now instead of a widget because
+  that's what the fixed code actually does.
+- Mutation-checked the surrounding fix, not just this one test: reintroduced
+  `tree.setIndexWidget(session_item.index(), QLabel(...))` into the post-fix `set_collections`
+  and reran the suite — the new regression test below (not this one) caught it immediately
+  (3 orphaned `QLabel`s found after 3 rebuilds); this renamed test would not have caught the leak
+  either before or after, since it only ever inspected one rebuild's state, consistent with the
+  reviewer's finding that no single-rebuild test could catch it.
+- New test added in the same commit closes the actual gap: `test_repeated_set_collections_does_not_leak_child_widgets`
+  calls `set_collections` 3 times on one `Sidebar` instance and asserts
+  `tree.viewport().findChildren(QLabel) == []`. Confirmed this fails against the leaking
+  implementation (reintroduced it temporarily, reran, got the `AssertionError` with 3 orphaned
+  labels) and passes against the fix.
+
+### Linked Code Changes
+- `groundscope/qt/widgets/sidebar.py`: removed `_session_row_widget` and the
+  `tree.setIndexWidget(...)` call in `set_collections`; added `NODE_ACTIVE_ROLE` and
+  `_mark_active_session`.
+- `resources/styles/groundscope.qss`: removed the now-dead `QLabel#SessionRow` /
+  `QLabel#SessionRow[sessionActive="true"]` rules.
+- `tests/qt/test_sidebar.py`: also added `test_repeated_set_collections_does_not_leak_child_widgets`
+  (new regression test), `test_resume_action_stays_enabled_for_an_ended_but_newest_session`,
+  `test_session_label_target_without_tolerance_omits_the_plus_minus`, and
+  `test_session_label_singular_shot_count` — the other three gaps from the same review.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

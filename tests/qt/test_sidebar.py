@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtWidgets import QDialog, QInputDialog, QPushButton, QToolButton
+from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QPushButton, QToolButton
 from sqlalchemy.orm import Session, sessionmaker
 
 pytest.importorskip("PySide6")
@@ -23,6 +23,7 @@ from groundscope.data.db import create_in_memory_engine, get_session_factory, in
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.mode_switch import SESSION
 from groundscope.qt.widgets.sidebar import (
+    NODE_ACTIVE_ROLE,
     NODE_BURR_SET,
     NODE_GRINDER,
     NODE_ID_ROLE,
@@ -359,7 +360,31 @@ def test_session_label_degrades_cleanly_without_bean_or_target(qtbot):
     assert label == "2026-07-22 · 0 shots"
 
 
-def test_active_session_carries_a_dynamic_property_not_a_hardcoded_color(qtbot):
+def test_session_label_target_without_tolerance_omits_the_plus_minus(qtbot):
+    sidebar = Sidebar()
+    qtbot.addWidget(sidebar)
+    session = _session_ns(2, started_at=datetime(2026, 7, 22), target_d50_um=400, target_tolerance_um=None, runs=[])
+    burr_set = _burr_set_ns(9, sessions=[session])
+    grinder = _grinder_ns(3, burr_sets=[burr_set])
+
+    sidebar.set_collections([grinder])
+
+    assert _burr_item(sidebar).child(0).text() == "2026-07-22 · 400 µm · 0 shots"
+
+
+def test_session_label_singular_shot_count(qtbot):
+    sidebar = Sidebar()
+    qtbot.addWidget(sidebar)
+    session = _session_ns(2, started_at=datetime(2026, 7, 22), runs=[_run_ns(1)])
+    burr_set = _burr_set_ns(9, sessions=[session])
+    grinder = _grinder_ns(3, burr_sets=[burr_set])
+
+    sidebar.set_collections([grinder])
+
+    assert _burr_item(sidebar).child(0).text() == "2026-07-22 · 1 shot"
+
+
+def test_active_session_carries_a_data_role_not_a_hardcoded_color(qtbot):
     sidebar = Sidebar()
     qtbot.addWidget(sidebar)
     active_session = _session_ns(1, started_at=datetime(2026, 7, 22), ended_at=None, runs=[])
@@ -370,11 +395,34 @@ def test_active_session_carries_a_dynamic_property_not_a_hardcoded_color(qtbot):
     sidebar.set_collections([grinder])
 
     burr_item = _burr_item(sidebar)
-    active_widget = sidebar.tree.indexWidget(burr_item.child(0).index())
-    ended_widget = sidebar.tree.indexWidget(burr_item.child(1).index())
+    active_item = burr_item.child(0)
+    ended_item = burr_item.child(1)
 
-    assert active_widget.property("sessionActive") is True
-    assert ended_widget.property("sessionActive") is False
+    assert active_item.data(NODE_ACTIVE_ROLE) is True
+    assert ended_item.data(NODE_ACTIVE_ROLE) is False
+    assert active_item.font().bold() is True
+    assert ended_item.font().bold() is False
+
+
+def test_repeated_set_collections_does_not_leak_child_widgets(qtbot):
+    """Regression test for a confirmed leak in an earlier version of this file: it rendered
+    each session row via ``tree.setIndexWidget(index, QLabel(...))`` so the "active" look could
+    be a QSS dynamic property. ``set_collections`` rebuilds the whole tree on every
+    collection-mutating action (new run, delete, rename, ...) — exactly `MainWindow`'s real
+    usage pattern — and ``QStandardItemModel.clear()`` does not release widgets attached via
+    ``setIndexWidget``, so every rebuild orphaned another full set of session-row ``QLabel``s as
+    permanent, invisible children of the tree's viewport. The fix (see ``_mark_active_session``)
+    stopped using a per-row widget at all, which should make this structurally impossible."""
+    sidebar = Sidebar()
+    qtbot.addWidget(sidebar)
+    session = _session_ns(1, started_at=datetime(2026, 7, 22), ended_at=None, runs=[])
+    burr_set = _burr_set_ns(9, sessions=[session])
+    grinder = _grinder_ns(3, burr_sets=[burr_set])
+
+    for _ in range(3):
+        sidebar.set_collections([grinder])
+
+    assert sidebar.tree.viewport().findChildren(QLabel) == []
 
 
 def test_resume_session_action_is_enabled_only_for_the_newest_session(qtbot):
@@ -402,6 +450,23 @@ def test_resume_session_action_is_enabled_only_for_the_newest_session(qtbot):
     sidebar._show_context_menu(older_pos)
     resume_action = next(a for a in sidebar._context_menu.actions() if a.text() == "Resume Session")
     assert not resume_action.isEnabled()
+
+
+def test_resume_action_stays_enabled_for_an_ended_but_newest_session(qtbot):
+    """The gate is "most recent for its burr set," not "active" — spec §3 names this
+    explicitly, and SessionController.resume_session never checks ended_at either."""
+    sidebar = Sidebar()
+    qtbot.addWidget(sidebar)
+    newest_but_ended = _session_ns(2, started_at=datetime(2026, 7, 22), ended_at=datetime(2026, 7, 22), runs=[])
+    older = _session_ns(1, started_at=datetime(2026, 7, 10), runs=[])
+    burr_set = _burr_set_ns(9, sessions=[newest_but_ended, older])
+    grinder = _grinder_ns(3, burr_sets=[burr_set])
+    sidebar.set_collections([grinder])
+
+    newest_pos = sidebar.tree.visualRect(_burr_item(sidebar).child(0).index()).center()
+    sidebar._show_context_menu(newest_pos)
+    resume_action = next(a for a in sidebar._context_menu.actions() if a.text() == "Resume Session")
+    assert resume_action.isEnabled()
 
 
 def test_resume_session_requested_wires_to_session_controller_and_switches_mode(qtbot, session_factory):

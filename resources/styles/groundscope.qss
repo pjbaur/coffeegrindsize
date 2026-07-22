@@ -192,15 +192,6 @@ QLabel#DropHint {
     color: #6F665D;
 }
 
-QLabel#SessionRow {
-    background: transparent;
-}
-
-QLabel#SessionRow[sessionActive="true"] {
-    color: #3F7D3F;
-    font-weight: 600;
-}
-
 QLabel#MetricTag[hit="true"] {
     color: #3F7D3F;
     font-weight: 600;

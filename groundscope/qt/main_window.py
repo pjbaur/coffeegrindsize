@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -31,6 +33,17 @@ from groundscope.qt.session_view import SessionView
 from groundscope.qt.widgets.image_viewer import ViewerMode
 from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
 from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN, NODE_SESSION
+
+# Rename support per renameable node kind: (repository getter, repository updater, the field
+# read for the dialog's prefill and written back, the dialog's prompt label). Runs are not
+# renameable (their label is derived, not stored) and have no entry, so `_rename_requested`
+# no-ops on them by construction. Sessions have no `name` column; `bean` is the field that
+# identifies "which session" in the tree label, so that's what a session rename edits.
+_RENAME_SPEC: dict[str, tuple[Any, Any, str, str]] = {
+    NODE_GRINDER: (repository.get_grinder, repository.update_grinder, "name", "Grinder name"),
+    NODE_BURR_SET: (repository.get_burr_set, repository.update_burr_set, "name", "Burr set name"),
+    NODE_SESSION: (repository.get_session, repository.update_session, "bean", "Bean"),
+}
 
 
 class MainWindow(QMainWindow):
@@ -425,14 +438,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Collection item deleted")
 
     def _rename_requested(self, kind: str, item_id: int) -> None:
-        current_name = self._current_rename_value(kind, item_id)
-        if current_name is None:
-            # Unknown id, or a kind with no rename affordance (runs: their label is derived,
-            # not stored — the sidebar never sends this signal for them, but stay a no-op if it
-            # ever does).
+        spec = _RENAME_SPEC.get(kind)
+        if spec is None:
+            # Unknown kind, or one with no rename affordance (runs) — see _RENAME_SPEC.
             return
-        prompt = {NODE_GRINDER: "Grinder name", NODE_BURR_SET: "Burr set name", NODE_SESSION: "Bean"}.get(kind, "Name")
-        new_value, accepted = QInputDialog.getText(self, "Rename", prompt, text=current_name)
+        getter, updater, field, prompt = spec
+        current_value = self._current_rename_value(getter, field, item_id)
+        if current_value is None:
+            return
+        new_value, accepted = QInputDialog.getText(self, "Rename", prompt, text=current_value)
         if not accepted:
             return
         new_value = new_value.strip()
@@ -441,14 +455,7 @@ class MainWindow(QMainWindow):
         previous_selection = self.library_view.sidebar.selected_node()
         try:
             with session_scope(self.controller.session_factory) as session:
-                if kind == NODE_GRINDER:
-                    repository.update_grinder(session, item_id, name=new_value)
-                elif kind == NODE_BURR_SET:
-                    repository.update_burr_set(session, item_id, name=new_value)
-                elif kind == NODE_SESSION:
-                    repository.update_session(session, item_id, bean=new_value)
-                else:
-                    return
+                updater(session, item_id, **{field: new_value})
         except ValueError as exc:
             self._show_error(str(exc))
             return
@@ -457,23 +464,11 @@ class MainWindow(QMainWindow):
             self.library_view.sidebar.select_node(previous_selection.kind, previous_selection.id)
         self.statusBar().showMessage("Renamed")
 
-    def _current_rename_value(self, kind: str, item_id: int) -> str | None:
-        """Fetch the field a rename dialog should prefill and write back for ``kind``.
-
-        Sessions have no ``name`` column; the redesign renames a session by editing its
-        ``bean`` instead (the field that best identifies "which session" in the tree label).
-        """
+    def _current_rename_value(self, getter, field: str, item_id: int) -> str | None:  # noqa: ANN001
+        """Fetch the field a rename dialog should prefill, via the ``_RENAME_SPEC`` getter."""
         with session_scope(self.controller.session_factory) as session:
-            if kind == NODE_GRINDER:
-                grinder = repository.get_grinder(session, item_id)
-                return None if grinder is None else grinder.name
-            if kind == NODE_BURR_SET:
-                burr_set = repository.get_burr_set(session, item_id)
-                return None if burr_set is None else burr_set.name
-            if kind == NODE_SESSION:
-                sess = repository.get_session(session, item_id)
-                return None if sess is None else (sess.bean or "")
-            return None
+            obj = getter(session, item_id)
+            return None if obj is None else (getattr(obj, field) or "")
 
     def _resume_session(self, session_id: int) -> None:
         try:

@@ -2982,3 +2982,83 @@ wiring it needs; `session_view.py` / `session_controller.py` off-limits.
   `ruff check .` clean; `ruff format --check` clean on all 4 touched files;
   `from groundscope.qt.app import main` imports; `git diff groundscope/core groundscope/analysis`
   empty.
+
+---
+
+[2026-07-22 22:05] - Phase 7b-1 review fixes
+
+### Context
+Review of `87f351bb` (`task-7b1-review.md`) came back "needs fixes": one confirmed memory leak
+(Important #1) and one untested named edge case (Important #2), plus two minor test gaps and an
+optional dedup. Fixing all of it before merge, same scope as 7b-1 (sidebar only).
+
+### Actions Taken
+- **Important #1 (leak) — fixed by removing the widget, not patching its lifecycle.** Reviewer
+  confirmed empirically that `tree.setIndexWidget()` rows survive `QStandardItemModel.clear()`
+  (3 rebuilds of 3 rows → 9 orphaned `QLabel`s, 0 released), and `set_collections` rebuilds the
+  whole tree on every collection-mutating action (7 `MainWindow` call sites). Took the reviewer's
+  preferred fix: `_mark_active_session` now sets `NODE_ACTIVE_ROLE` (a data role, for tests) plus
+  `QStandardItem.setFont(bold)` / `setForeground(QColor(theme.SUCCESS))` directly on the session
+  item — no per-row widget, no `setIndexWidget` call anywhere in the file anymore, no lifecycle to
+  leak. Removed `_session_row_widget` and the now-dead `QLabel#SessionRow` QSS rules. Added
+  `test_repeated_set_collections_does_not_leak_child_widgets`, which calls `set_collections` 3x on
+  one instance and asserts `tree.viewport().findChildren(QLabel) == []`. Mutation-checked per the
+  review's instruction: temporarily reintroduced `tree.setIndexWidget(index, QLabel(...))`
+  alongside the fix, reran just that test, got the expected `AssertionError` (3 orphaned labels
+  found), then reverted.
+- **Important #2 (untested edge case) — added `test_resume_action_stays_enabled_for_an_ended_but_newest_session`.**
+  Builds the newest session with `ended_at` *set* and asserts "Resume Session" is still enabled,
+  closing the gap the review named: nothing in the old suite would have failed if the gate were
+  accidentally re-coupled to `ended_at IS NULL`.
+- **Minor #5 (untested label branches) — added two tests:**
+  `test_session_label_target_without_tolerance_omits_the_plus_minus` (target set, no tolerance →
+  `"400 µm"`, no `±`) and `test_session_label_singular_shot_count` (`"1 shot"`, not `"1 shots"`).
+- **Optional (dispatch-table dedup) — taken.** `main_window.py`'s `_rename_requested` and
+  `_current_rename_value` each hand-rolled the same `NODE_GRINDER`/`NODE_BURR_SET`/`NODE_SESSION`
+  ladder. Replaced with a module-level `_RENAME_SPEC: dict[str, tuple[getter, updater, field,
+  prompt]]` mapping each kind to its repository getter/updater function *references* (not
+  string-formatted names, to stay refactor-safe under grep/rename tooling) — both methods now
+  just look up the tuple. Behavior is identical; verified by the unchanged rename tests all still
+  passing.
+- Files: `groundscope/qt/widgets/sidebar.py`, `groundscope/qt/main_window.py`,
+  `resources/styles/groundscope.qss`, `tests/qt/test_sidebar.py`, `.claude/test-change-log.md`
+  (one entry — see below).
+
+### Decisions
+- Went with the review's "preferred fix" (drop the widget) over the fallback
+  (`setIndexWidget(index, None)` before `clear()`), since it removes the whole leak *class*
+  rather than requiring every future `set_collections` change to remember to release widgets
+  first. `theme.SUCCESS` (not `theme.ACCENT`, which the review used as an example) was kept as the
+  active-session color to stay consistent with the pre-existing "on" green used by the
+  calibration chip (`calibrated="true"`) — a stylistic call, not a correctness one.
+- `_RENAME_SPEC` maps to function objects, not `f"update_{kind}"`-style name strings, even though
+  `NODE_GRINDER`/`NODE_BURR_SET`/`NODE_SESSION`'s string values happen to match the repository
+  function-name suffixes exactly. Explicit references keep the mapping visible to normal
+  code-reading and refactor tooling instead of being an implicit naming convention that would fail
+  silently (`AttributeError` at runtime, not at review time) if a repository function were ever
+  renamed without this file in mind.
+- Minor #3/#4 from the review (rename's stale-read-then-write window between the prefill query and
+  the write; already the existing pattern elsewhere in the file, already guarded by the
+  `try/except ValueError`) and Minor #6 (`session_selected` unconnected — explicitly "not yours,"
+  carried to 7b-2) needed no code change.
+
+### Issues / Blockers
+- None. One self-inflicted hiccup during the mutation-check: `git checkout --` on the file to
+  discard the temporary leak-reintroduction accidentally reverted all the way to the last commit
+  (undoing the whole fix, not just the mutation) instead of restoring the uncommitted fix — caught
+  immediately by `git diff --stat` reading empty, redid the fix edits from the still-visible prior
+  read.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Same as before: 7b-2 (detail panes) is next; I-5 from 7a stays out of scope for anything in
+  `sidebar.py`/`main_window.py`.
+
+### Plan Tracking
+- Still Phase 7b-1, review-fix pass on the same commit's scope. Gate: `tests/qt/` → 207 passed;
+  full suite → **314 passed** (310 prior + 4 new: leak regression, ended-but-newest resume, 2
+  label branches), run 3x, 0 failures; `ruff check .` clean; `ruff format --check` clean on all 3
+  touched Python files; `from groundscope.qt.app import main` imports; `git diff
+  groundscope/core groundscope/analysis` empty.

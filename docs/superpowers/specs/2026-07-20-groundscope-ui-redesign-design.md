@@ -74,8 +74,9 @@ Layout, top to bottom:
    toggle · End Session button.
 2. **Chart row** (dominant, horizontal splitter):
    - Left: PSD histogram. Current run solid; previous session runs as ghosted
-     lines; target band as a shaded vertical region. Extends the existing
-     `HistogramPanel` (matplotlib).
+     lines drawn from their stored `psd_json` snapshots; target band as a
+     shaded vertical region. Matplotlib, alongside the existing
+     `HistogramPanel` (which stays for library run detail).
    - Right: trend chart. X = grind setting (fallback: shot order), Y = D50
      with the span drawn as an error band; target band shaded horizontally.
 3. **Shot rail** (fixed ~96px, horizontal scroll): one chip per run —
@@ -102,8 +103,9 @@ band and rail chips show no hit/miss badge; everything else behaves the same.
 
 **Calibration sheet** (first shot of a session, and via the calibration chip):
 modal sheet showing the image; the user draws a reference line, enters its
-physical length, adjusts a threshold preview slider with a live detection
-count. Saves pixel scale and parameters to the session.
+physical length, adjusts a threshold slider with a live thresholded-pixel
+preview (full particle detection is too slow to run per slider tick). Saves
+pixel scale and parameters to the session.
 
 ## Section 3 — Library Mode
 
@@ -157,6 +159,11 @@ Changes to `runs`:
 - `excluded` bool, default false.
 - `params_json` JSON, nullable — per-run parameter overrides set from the
   inspect drawer; NULL means the session parameters were used.
+- `psd_json` JSON, nullable — binned mass-weighted PSD snapshot
+  (`{"edges_um": [...], "mass_frac": [...]}`) captured at save time. Runs
+  store only summary metrics otherwise; this snapshot is what lets the
+  cockpit draw ghosted PSD curves for previous runs after a session is
+  resumed, without re-running detection.
 - `burr_set_id` is kept (denormalized) to simplify legacy data and queries.
 
 Migration is additive only; no data rewrite.

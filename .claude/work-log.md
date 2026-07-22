@@ -3141,3 +3141,82 @@ commit `81556a19` at 314 passing. Tasks 7b-2.1 … 7b-2.6.
   outside `test_library.py` + 35 in `test_library.py`), 0 failures; `ruff check .` clean;
   `ruff format --check` clean on every touched file; `from groundscope.qt.app import main`
   imports; `git diff groundscope/core groundscope/analysis` empty.
+
+---
+
+[2026-07-22 17:55] - Phase 8a: Dead-Code Removal
+
+### Context
+Phase 8a of the Session Cockpit redesign cleanup: remove code the redesign orphaned. All feature
+work (Phases 1-7b-2) is merged; baseline 349 tests passing. Task brief explicitly warned that a
+prior phase's "orphaned" list was unverified and several candidates (`QtAnalysisController`,
+`HistogramPanel`, `StepPanel`) still had references somewhere in the tree — the job was to grep
+each candidate fresh, read every hit, and delete only what has zero live consumers left.
+
+### Actions Taken
+- Verified all 8 candidates from the brief via `grep -rn <symbol> groundscope/ tests/` and read
+  every hit before touching anything. Table of outcomes:
+  1. `StepperBar` (`groundscope/qt/widgets/stepper.py`) — dead, removed.
+  2. `StepPanel` (`groundscope/qt/widgets/step_panel.py`) — dead (leftover file; `inspect_drawer.py`
+     already documented it as "removed in Phase 5" — that docstring was accurate about intent, the
+     file just hadn't been deleted yet), removed.
+  3. `MetricCard`/`DiameterCard`/`UniformityCard`/`ParticlesCard`/`QualityCard` + `QualityGauge`
+     (its only consumer was `QualityCard`) — dead, removed.
+  4. `HistogramPanel` — dead; `library_view.py` does not actually import it despite a docstring
+     mentioning it historically, removed.
+  5. `QtAnalysisController` (class only) — dead; all 3 "references" the brief flagged
+     (`main_window.py`, `library_view.py`, `session_controller.py`) turned out to be
+     comment/docstring prose about retired design, not imports. Kept the module's two free
+     functions (`polygon_arrays`, `first_image_path_from_mime`) — both still called by live code.
+  6. `NewRunDialog` — dead, removed along with its `dialogs/__init__.py` re-export.
+  7. `Sidebar.set_run_list` — dead as a method (no pane calls it), removed — but its one test was
+     **rewritten, not deleted**: it was the only coverage of `_activate_index`'s NODE_RUN branch
+     (double-click a run node → `run_open_requested`), which is live for every real tree
+     `set_collections` builds. Rebuilt the test tree via `set_collections` instead.
+  8. Mime/suffix duplication — already fully consolidated (single `IMAGE_SUFFIXES` in
+     `constants.py`, single `first_image_path_from_mime` in `controller.py`); confirmed, no
+     change needed.
+- Removed the QSS rules for `stepperPill` (StepperBar's only styling hook); left `MetricTag`
+  alone since it's shared by several still-live widgets.
+- 5 commits, one widget/change per commit: `cdde61a3`, `258fc686`, `76185757`, `078f635c`,
+  `706114a6`.
+- Logged every test deletion/rewrite in `.claude/test-change-log.md` with full section structure
+  (7 entries: 6 deletions + 1 rewrite).
+
+### Decisions
+- Left historical docstring/comment mentions of removed symbols untouched (e.g.
+  `library_view.py`'s "a `HistogramPanel` driven by `QtAnalysisController`", `main_window.py`'s
+  "this window also owned a `QtAnalysisController`", `session_controller.py`'s "(mirrors
+  QtAnalysisController)", `inspect_drawer.py`'s "`StepPanel` (removed in Phase 5)"). These
+  already narrate retired design in the past tense, matching this codebase's established
+  convention of recording phase history in prose rather than deleting the trail. Editing prose
+  across 5 unrelated files was scope creep for a dead-code-removal task; noted as an optional 8b
+  polish item, not a defect.
+- Rewrote rather than deleted `test_sidebar_emits_run_open_requested`: the CLAUDE.md test-
+  integrity rule is about not silently losing coverage of live behavior, and this test's
+  `_activate_index`/`run_open_requested` assertions covered production code untouched by this
+  change — only the tree-building helper (`set_run_list`) it went through was dead.
+
+### Issues / Blockers
+- None. No candidate turned out to still be in live use, so nothing from the brief's list was
+  kept.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 8b: polish/docs, plus the version bump and tag after whole-branch review.
+- Optional (not blocking): the historical `QtAnalysisController`/`HistogramPanel`/`StepPanel`
+  prose mentions listed above could be trimmed for extra tidiness during 8b, but they are
+  accurate as written and this codebase already keeps this kind of note (see
+  `inspect_drawer.py`).
+
+### Plan Tracking
+- Task brief: `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-myfork/e9f50f60-2169-4688-ab43-6c850955e1a6/scratchpad/task-8a-brief.md`,
+  all 8 candidates resolved (7 removed, 1 confirmed already-clean).
+- Verification gate: full suite `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` →
+  **342 passed** (349 baseline − 7 legitimately deleted tests, exact reconciliation); `ruff check
+  .` clean; `ruff format --check` clean on every touched file; `python -c "from
+  groundscope.qt.app import main"` imports; `git diff 934dbd81..HEAD -- groundscope/analysis
+  groundscope/core` empty; `git grep -n <each deleted symbol>` returns only historical
+  docs/logs/comments, no dangling code references.

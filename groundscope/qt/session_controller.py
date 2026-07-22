@@ -35,14 +35,34 @@ Signal-accounting invariant: every path that emits ``shot_queued`` eventually
 emits exactly one terminal signal (``shot_finished`` or ``shot_failed``).
 Discarded shots go out as ``shot_failed`` via :meth:`_discard_queued`, so a UI
 tracking queue depth can decrement on the terminal signals alone.
+
+Watch-folder dedup invariant (``_watch_seen`` vs. ``_processed``): ``_processed``
+holds only *successfully completed* shots (Phase 3 moved it to the success path
+deliberately, so a failed shot stays retryable). That makes it unusable for
+watch-folder dedup — a shot that is queued or still in flight is absent from
+``_processed``, so a second ``directoryChanged`` while it is still running would
+re-submit the same file. ``_watch_seen`` is a separate, watcher-only set that
+records every path the watcher has scheduled, at *schedule* time, regardless of
+outcome. The two sets are never conflated: ``_processed`` answers "did this shot
+finish", ``_watch_seen`` answers "has the watcher already dealt with this path".
+
+Watcher lifetime invariant: the live ``QFileSystemWatcher`` and any pending
+debounce ``QTimer``s belong to one session's watch. Every session-lifecycle
+transition (``start_session``, ``resume_session``, ``end_session``,
+``disable_watch``) tears them down via :meth:`_stop_watcher` before swapping
+``_active`` — the watcher analogue of the capture-at-dispatch/discard-queued
+hazard above: without it, a debounce timer scheduled under session A could fire
+after B is loaded and either misattribute the shot or spuriously trigger B's
+calibration gate.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Signal
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
@@ -58,6 +78,10 @@ from groundscope.qt.run_lifecycle import (
     run_metrics_payload,
     save_current_run,
 )
+from groundscope.qt.widgets.sidebar import IMAGE_SUFFIXES
+
+# Debounce before submitting a newly-seen watched file: it may still be writing.
+_WATCH_DEBOUNCE_MS = 500
 
 # Params restored from a session row live under these keys in ``params_json``.
 _SESSION_PARAM_KEYS = (
@@ -115,6 +139,8 @@ class SessionController(QObject):
     shot_failed = Signal(str, str)  # (image_path, error message)
     shot_queued = Signal(str)  # image path enqueued while busy
     needs_calibration = Signal(str)  # image path that arrived before calibration
+    watch_folder_changed = Signal(object)  # new watch folder (str), or None when disabled
+    watch_folder_lost = Signal(str)  # a watched folder vanished (unmounted/deleted)
 
     def __init__(
         self,
@@ -140,10 +166,15 @@ class SessionController(QObject):
         self._pending_setting: str | None = None
         self._queue: list[str] = []
         self._busy: bool = False
-        self._processed: set[str] = set()  # groundwork for watch-folder dedup (Phase 4)
+        self._processed: set[str] = set()  # completed shots (retry-safe) — NOT watch dedup, see _watch_seen
         # Keep the in-flight worker alive until its terminal slot runs, so its
         # signals object is never GC'd mid-flight.
         self._active_worker: AnalysisWorker | None = None
+        # Watch-folder state. See module docstring for the _watch_seen vs.
+        # _processed distinction and the watcher lifetime invariant.
+        self._watcher: QFileSystemWatcher | None = None
+        self._watch_seen: set[str] = set()
+        self._pending_watch_timers: dict[str, QTimer] = {}
 
     # ------------------------------------------------------------------
     # Lazily resolved DB session factory (mirrors QtAnalysisController).
@@ -185,6 +216,7 @@ class SessionController(QObject):
         # Queued shots were submitted under the outgoing session; switching away
         # abandons them rather than re-attributing them to the new one.
         self._discard_queued("Session changed; queued shot discarded")
+        self._stop_watcher()  # a fresh session starts with no live watcher of its own
         self._active = row
         self._pixel_scale = None  # a new session is uncalibrated
         self._params = None
@@ -198,11 +230,21 @@ class SessionController(QObject):
                 raise ValueError(f"Session {session_id} not found")
             pixel_scale = row.pixel_scale
             params = self._params_from_session(row)
+            watch_folder = row.watch_folder
         self._discard_queued("Session changed; queued shot discarded")
+        self._stop_watcher()  # drop the outgoing session's watcher before swapping
         self._active = row
         self._pixel_scale = pixel_scale
         self._params = params
         self.session_changed.emit(self._active)
+        if watch_folder:
+            # Backlog accumulated while the app was closed must not be bulk-imported;
+            # enable_watch() re-baselines from the folder's current contents.
+            if Path(watch_folder).is_dir():
+                self.enable_watch(watch_folder)
+            else:
+                self.disable_watch()
+                self.watch_folder_lost.emit(watch_folder)
         return self._active
 
     def end_session(self) -> None:
@@ -214,6 +256,11 @@ class SessionController(QObject):
         # left to dispatch them with. A shot already in flight still completes and
         # is saved under its dispatch-time session.
         self._discard_queued("Session ended; queued shot discarded")
+        # Stop watching, but do NOT persist watch_folder=None on the row being
+        # ended: a resumed session must still know which folder to re-watch, so
+        # this calls _stop_watcher() directly rather than the persisting
+        # disable_watch().
+        self._stop_watcher()
         self._active = None
         self._pixel_scale = None
         self._params = None
@@ -234,6 +281,113 @@ class SessionController(QObject):
             self._pixel_scale = pixel_scale
             self._params = self._params_from_session(row)
         self.session_changed.emit(self._active)
+
+    # ------------------------------------------------------------------
+    # Watch folder
+    # ------------------------------------------------------------------
+    def enable_watch(self, folder: str) -> None:
+        """Start auto-importing new images that appear in ``folder``.
+
+        Raises ``ValueError`` if the directory does not exist: this is a
+        synchronous, caller-supplied argument, so a bad path should surface
+        immediately to the caller like any other invalid-argument error (compare
+        ``resume_session``'s ``ValueError`` on an unknown id). ``watch_folder_lost``
+        is reserved for the asynchronous case — a folder that *was* valid
+        vanishing out from under an already-running watch.
+        """
+        if self._active is None:
+            raise RuntimeError("No active session to watch")
+        target = Path(folder)
+        if not target.is_dir():
+            raise ValueError(f"Watch folder does not exist: {folder}")
+
+        self._stop_watcher()  # drop any previous watcher/timers before rebaselining
+
+        # Baseline the folder's existing contents so enabling a watch on a folder
+        # that already holds a backlog of images does not bulk-import its history
+        # (e.g. pointing at ~/AirDrop) — only files that appear *after* this point
+        # are imported.
+        self._watch_seen = {
+            str(entry) for entry in target.iterdir() if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
+        }
+
+        watcher = QFileSystemWatcher(self)
+        watcher.addPath(str(target))
+        watcher.directoryChanged.connect(self._on_directory_changed)
+        self._watcher = watcher
+
+        with session_scope(self.session_factory) as session:
+            row = repository.update_session(session, self._active.id, watch_folder=str(target))
+            self._active = row
+        self.watch_folder_changed.emit(str(target))
+
+    def disable_watch(self) -> None:
+        """Stop watching and persist the change.
+
+        Idempotent — safe to call whether or not a watch is currently active; it
+        always ends in the same not-watching state and always emits
+        ``watch_folder_changed(None)``, so a UI toggle can bind to it directly
+        without first checking prior state.
+        """
+        self._stop_watcher()
+        if self._active is not None and self._active.watch_folder is not None:
+            with session_scope(self.session_factory) as session:
+                row = repository.update_session(session, self._active.id, watch_folder=None)
+                self._active = row
+        self.watch_folder_changed.emit(None)
+
+    def _on_directory_changed(self, path: str) -> None:
+        folder = Path(path)
+        if not folder.is_dir():
+            # The watched directory itself vanished (unmounted/deleted): stop
+            # watching and let the UI toggle reflect it (spec §6: "the toggle
+            # flips off and the status bar reports it").
+            self.disable_watch()
+            self.watch_folder_lost.emit(path)
+            return
+
+        for entry in sorted(folder.iterdir()):
+            if not entry.is_file() or entry.suffix.lower() not in IMAGE_SUFFIXES:
+                continue
+            entry_path = str(entry)
+            if entry_path in self._watch_seen:
+                continue
+            # Record at schedule time, not at fire time, so a second
+            # directoryChanged during the debounce window cannot double-schedule
+            # this file — this is _watch_seen's whole job (see module docstring).
+            self._watch_seen.add(entry_path)
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda p=entry_path: self._submit_watched_file(p))
+            self._pending_watch_timers[entry_path] = timer  # keep alive until it fires
+            timer.start(_WATCH_DEBOUNCE_MS)
+
+    def _submit_watched_file(self, path: str) -> None:
+        self._pending_watch_timers.pop(path, None)
+        if not Path(path).exists():
+            return  # vanished during the debounce window
+        if self._active is None or self._pixel_scale is None:
+            return  # session ended (or is not yet calibrated) while this was debouncing
+        self.submit_shot(path)
+
+    def _stop_watcher(self) -> None:
+        """Tear down the live watcher and any pending debounce timers.
+
+        Internal — no DB write, no signal (see :meth:`disable_watch` for the
+        persisting, signal-emitting public counterpart). Called from every
+        session-lifecycle transition; see the watcher lifetime invariant in the
+        module docstring for why.
+        """
+        if self._watcher is not None:
+            directories = self._watcher.directories()
+            if directories:
+                self._watcher.removePaths(directories)
+            self._watcher.directoryChanged.disconnect(self._on_directory_changed)
+            self._watcher = None
+        for timer in self._pending_watch_timers.values():
+            timer.stop()
+        self._pending_watch_timers.clear()
+        self._watch_seen.clear()
 
     # ------------------------------------------------------------------
     # Shot intake

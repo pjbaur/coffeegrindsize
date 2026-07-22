@@ -1866,3 +1866,80 @@ IMPORTANT 3 pushback was correct). Three new defects raised. Re-review at
 
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3: complete (re-review fixes applied).
+
+---
+
+[2026-07-22 03:10] - Phase 4: Watch Folder
+
+### Context
+Implementing Phase 4 of `docs/superpowers/plans/2026-07-22-session-cockpit.md` — watch-folder
+auto-import on `SessionController`, per the Phase 4 task brief. Phases 1-3 merged (`d71b509b`).
+
+### Actions Taken
+- `tests/qt/test_watch_folder.py` (new, 5 tests): auto-import via a real `QFileSystemWatcher`
+  end-to-end; no double-submit when `directoryChanged` fires twice for one file (driven via the
+  `_on_directory_changed` slot directly — see Issues below); pre-existing backlog is not
+  bulk-imported on `enable_watch`; non-image files ignored; folder-removal is detected end-to-end
+  by the real watcher and flips watching off.
+- `groundscope/qt/session_controller.py`:
+  - New signals `watch_folder_changed(object)` and `watch_folder_lost(str)`.
+  - New public API: `enable_watch(folder)` (validates + raises `ValueError`, baselines existing
+    contents into `_watch_seen` before installing the watcher so a backlog is never bulk-imported,
+    persists `watch_folder`, emits `watch_folder_changed`), `disable_watch()` (idempotent, persists
+    `watch_folder=None`, always emits `watch_folder_changed(None)`).
+  - `_on_directory_changed`: on folder loss, calls `disable_watch()` + emits `watch_folder_lost`;
+  otherwise lists new image files not yet in `_watch_seen`, records each in `_watch_seen`
+  *at schedule time* (not fire time), and starts a 500ms single-shot `QTimer` per file, kept
+  alive in `_pending_watch_timers` until it fires.
+  - `_submit_watched_file`: fire-time guard — drops the file silently if it vanished during the
+  debounce window or if there is no calibrated active session.
+  - `_stop_watcher()` (private): tears down the watcher + pending timers + `_watch_seen` with no
+  DB write and no signal. Called from `start_session`, `resume_session`, `end_session`, and
+  `disable_watch()` — every session-lifecycle transition — so a previous session's watcher can
+  never fire against a session it no longer belongs to.
+  - `resume_session`: re-enables watching (rebaselined) when the resumed row has a non-null
+  `watch_folder`; if that folder is gone, disables watching and emits `watch_folder_lost` instead
+  of raising, so a relaunch-resume never crashes on a since-deleted/unmounted folder.
+  - `end_session`: calls the private `_stop_watcher()`, not the public `disable_watch()`, so the
+  ended row keeps its persisted `watch_folder` for a future resume.
+  - Module + `__init__` docstrings/comments updated to document the `_watch_seen` vs. `_processed`
+  distinction and the watcher lifetime invariant.
+  - Reused the existing `IMAGE_SUFFIXES` constant from `groundscope/qt/widgets/sidebar.py` (see
+  Decisions — the brief pointed at `qt/controller.py`, which only has an inline literal, not a
+  named constant to import).
+
+### Decisions
+- **`enable_watch` raises `ValueError` on a missing directory** rather than emitting
+  `watch_folder_lost`: it's a synchronous, caller-supplied argument, so it should fail like any
+  other bad-argument error (mirrors `resume_session`'s `ValueError` on an unknown id).
+  `watch_folder_lost` is reserved for a folder that *was* valid vanishing asynchronously out from
+  under a running watch.
+- **`start_session` also stops any previous watcher**, though the brief's task list only named
+  `resume_session`/`end_session`. Without it, a debounce timer scheduled under the outgoing
+  session could fire after a brand-new (uncalibrated) session replaces it and spuriously trip
+  `needs_calibration` for a file dropped under the old folder — the watcher analogue of the
+  queue session-switch hazard Phase 3's review already caught. Cheap, in-pattern, and closes a
+  real hazard, so treated as in-scope rather than scope creep.
+- **Suffix set: `IMAGE_SUFFIXES` from `qt/widgets/sidebar.py`, not `qt/controller.py`** as the
+  brief said — `controller.py` only has the set inlined in
+  `first_image_path_from_mime`, not a named constant; `sidebar.py` has the actual reusable
+  constant. Importing it satisfies the brief's intent (reuse, do not redefine a 4th copy).
+
+### Issues / Blockers
+- Test 2 (no double-submit) drives `controller._on_directory_changed(str(watch_dir))` directly
+  twice rather than provoking two real OS-level `directoryChanged` notifications, which are not
+  reliably reproducible on demand in the sandbox. Tests 1 and 5 drive the real
+  `QFileSystemWatcher` end-to-end (new-file auto-import and folder-removal respectively), so the
+  real-watcher path is still covered.
+- None blocking.
+
+### Status
+- Completed
+
+### Next Steps
+- Phase 5 (navigation shell) per the plan; watch-folder toggle UI wiring is Phase 5/6's job, not
+  this phase's.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 4: complete (4.1, 4.2, 4.3 done;
+  gate green, incl. 3x repeat run of the new test file with no flakiness).

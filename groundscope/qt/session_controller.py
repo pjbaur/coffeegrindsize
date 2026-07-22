@@ -100,7 +100,7 @@ from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
 from groundscope.core.controller import AnalysisController
-from groundscope.core.state import AnalysisParams
+from groundscope.core.state import AnalysisParams, AnalysisState
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import Session as SessionModel
@@ -307,10 +307,20 @@ class SessionController(QObject):
         if not watch_folder:
             return
         if Path(watch_folder).is_dir():
-            # Backlog accumulated while the app was closed must not be bulk-imported;
-            # enable_watch() re-baselines from the folder's current contents.
-            self.enable_watch(watch_folder)
-            return
+            try:
+                # Backlog accumulated while the app was closed must not be bulk-imported;
+                # enable_watch() re-baselines from the folder's current contents.
+                self.enable_watch(watch_folder)
+            except (OSError, ValueError, RuntimeError):
+                # is_dir() is not a guarantee: iterdir() still raises PermissionError on an
+                # unreadable directory, update_session can fail, and the directory can vanish
+                # between the two checks. Falling through to the not-available branch keeps the
+                # failure *inside* the session transition — letting it escape would abort the
+                # caller partway through starting a session that has already been created and
+                # announced, leaving the UI half-switched.
+                log.exception("Watch folder could not be enabled: %s", watch_folder)
+            else:
+                return
         # Unlike the _on_directory_changed loss path (where the folder demonstrably vanished
         # while being watched), this folder may just not be mounted yet (external drive, NAS
         # share, a relaunch racing the mount). Persisting None here would permanently erase the
@@ -569,7 +579,7 @@ class SessionController(QObject):
             repository.update_run(session, int(run_id), grind_setting=value)
         self.run_changed.emit(int(run_id))
 
-    def apply_run_edit(self, run_id: int, state: Any) -> None:
+    def apply_run_edit(self, run_id: int, state: AnalysisState) -> None:
         """Persist metrics recomputed from a manually edited ``AnalysisState``.
 
         The edit itself (erased clusters, a region polygon) is *not* stored — spec §4 persists
@@ -589,7 +599,7 @@ class SessionController(QObject):
             repository.update_run(session, int(run_id), edited=True, **payload)
         self.run_changed.emit(int(run_id))
 
-    def redetect_in_region(self, state: Any, points: Any) -> None:
+    def redetect_in_region(self, state: AnalysisState, points: Any) -> None:
         """Re-run detection over ``state``, restricted to the polygon in ``points``.
 
         ``points`` is an ``ImageViewer`` region selection — a list of ``(x, y)`` image
@@ -604,7 +614,7 @@ class SessionController(QObject):
         ctrl.apply_threshold()
         ctrl.detect_particles()
 
-    def erase_in_circle(self, state: Any, x: float, y: float, radius: float) -> int:
+    def erase_in_circle(self, state: AnalysisState, x: float, y: float, radius: float) -> int:
         """Remove clusters under an erase gesture from ``state``; returns how many went.
 
         Mutates ``state`` in place and writes nothing — see :meth:`redetect_in_region`.
@@ -757,7 +767,14 @@ class SessionController(QObject):
         reason = f"{cause}; {QUEUED_SHOT_DISCARDED_MARKER}"
         for path in discarded:
             self.shot_failed.emit(path, reason)
-        self.shots_discarded.emit(discarded, cause)
+        # Guarded for the same reason shot_analyzed is, only more so: this runs arbitrary
+        # consumer code from inside a session transition, *before* _active is reassigned. A
+        # raising consumer escaping here would abandon end_session halfway, leaving _active
+        # pointing at a session the caller believes has ended.
+        try:
+            self.shots_discarded.emit(discarded, cause)
+        except Exception:  # noqa: BLE001 - must not abort the session transition around us
+            log.exception("shots_discarded consumer raised; continuing the session transition")
 
     # ------------------------------------------------------------------
     # Helpers

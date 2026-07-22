@@ -758,6 +758,31 @@ def test_shots_discarded_carries_the_paths_and_the_cause_structurally(qtbot, con
     assert failed == ["a.png", "b.png", "c.png"]
 
 
+@pytest.mark.qt_no_exception_capture  # the raise below is the point of the test, not a failure
+def test_a_raising_shots_discarded_consumer_cannot_abort_the_session_transition(qtbot, controller, burr_set_id):
+    """``shots_discarded`` runs consumer code from inside ``_discard_queued``, which lifecycle
+    methods call *before* reassigning ``_active`` — an escaping raise would leave ``end_session``
+    half-done, with ``_active`` still pointing at the session the caller believes has ended.
+
+    Pins the invariant, not the guard: like the ``shot_analyzed`` sibling, PySide6 may absorb the
+    raise inside ``emit()`` on its own, so what matters is that the transition completes.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._busy = True
+    controller._queue.append("a.png")
+    controller.shot_queued.emit("a.png")
+
+    def boom(_paths, _cause):
+        raise RuntimeError("consumer exploded")
+
+    controller.shots_discarded.connect(boom)
+
+    controller.end_session()
+
+    assert controller.active_session is None
+
+
 def test_no_discard_signal_when_the_queue_was_already_empty(qtbot, controller, burr_set_id):
     controller.start_session(burr_set_id)
     bursts: list = []
@@ -797,6 +822,31 @@ def test_start_session_with_a_missing_watch_folder_reports_it_instead_of_watchin
     assert blocker.args == [missing]
     assert not controller.is_watching
     assert controller.active_session.watch_folder == missing
+
+
+def test_start_session_survives_an_enable_watch_failure(qtbot, controller, burr_set_id, tmp_path, monkeypatch):
+    """``is_dir()`` is not a guarantee, and the failure must stay inside the transition.
+
+    ``enable_watch`` still reaches ``iterdir()`` (``PermissionError`` on an unreadable directory)
+    and ``update_session``, and the directory can vanish between the check and the call. Now that
+    the call happens *inside* ``start_session``, letting it escape would abort the caller partway
+    through a session that has already been created and announced — the window would report the
+    error and stay in Library mode with a live session behind it.
+    """
+    folder = tmp_path / "unreadable"
+    folder.mkdir()
+
+    def boom(_folder: str) -> None:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(controller, "enable_watch", boom)
+
+    with qtbot.waitSignal(controller.watch_folder_lost, timeout=2000) as blocker:
+        session = controller.start_session(burr_set_id, watch_folder=str(folder))
+
+    assert blocker.args == [str(folder)]
+    assert session is controller.active_session  # the transition completed rather than unwinding
+    assert not controller.is_watching
 
 
 def test_starting_a_session_without_a_watch_folder_stops_any_previous_watch(

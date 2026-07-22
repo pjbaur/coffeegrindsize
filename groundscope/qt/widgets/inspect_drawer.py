@@ -122,6 +122,12 @@ class InspectDrawer(QWidget):
         and stays at ``None`` until the user actually changes something. A run that *already has*
         an override starts the form there too, but staying untouched must re-emit that same
         override on Re-analyze, not ``None`` — see ``_on_reanalyze_clicked``.
+
+        ``image=None`` *clears* the viewer rather than leaving whatever was there. Skipping the
+        call in that case left the previous run's pixmap on screen, which made ``viewer.has_image``
+        answer for the wrong run — and the cockpit reads exactly that to decide whether the
+        region/erase tools have an image to operate on. A run whose file has gone missing must
+        show an empty viewer, not the last readable run's.
         """
         self._run_id = int(getattr(run, "id"))
 
@@ -142,8 +148,7 @@ class InspectDrawer(QWidget):
         self.exclude_button.setChecked(bool(getattr(run, "excluded", False)))
         self.exclude_button.blockSignals(False)
 
-        if image is not None:
-            self.viewer.set_image(image)
+        self.viewer.set_image(image)  # unconditional: see the docstring's note on has_image
         self._set_tool_mode(ViewerMode.IDLE)
         self.show()
 

@@ -2810,3 +2810,82 @@ features. Brief: `task-7a-brief.md`. Spec:
   (269 baseline + 21 new, reconciled), run 3x with 0 failures; `ruff check .` clean;
   `ruff format --check` clean on all 11 touched files; `from groundscope.qt.app import main`
   imports; `git diff groundscope/core groundscope/analysis` empty; golden snapshot intact.
+
+---
+
+[2026-07-22 19:45] - Phase 7a review fixes: deferred discard notice; truthful drawer image state
+
+### Context
+7a review (`task-7a-review.md`) returned **Needs fixes**: two Important (I-1, I-2) blocking, five
+Minor. All six brief items were confirmed delivered and all five load-bearing invariants verified
+from code. This is a fix pass on the same scope. I-5 (`recalibrate` still triggers the destructive
+rebuild) is deferred to 7b by the team lead.
+
+### Actions Taken
+- **I-1 (Important) — discard notice was being clobbered.** The deleted `QTimer.singleShot` was
+  doing *two* jobs, not one: collecting the burst (which `shots_discarded` now does) **and**
+  pushing the notice past the caller's own status message. `_on_end_session_requested` emits
+  "Session ended" on the line after `end_session()`, and `main_window._new_session` emits
+  "Session started" after `start_session` — `showMessage` keeps only the last, so the user never
+  learned shots were dropped. Re-added the deferral in `session_view._on_shots_discarded` (one
+  line, no accumulator needed). Root cause of the miss: all three existing discard tests call
+  `controller.end_session()` *directly*, bypassing the gesture handler and its emit, and assert on
+  a captured list rather than the status bar — so they went green through a timing change they
+  were originally written to describe. Two new tests drive the real gesture through the real
+  window and assert `statusBar().currentMessage()`.
+- **I-2 (Important) — `has_image` was answering for the wrong run.** `_revisit_detection_tools`
+  swapped the per-run `image is not None` check for `self.drawer.viewer.has_image`, but
+  `InspectDrawer.open_for` only called `set_image` when the image was non-None, so the viewer kept
+  the *previous* run's pixmap. Opening a run whose file had been deleted while its `AnalysisState`
+  was still cached therefore enabled the tools and drew that run's overlays over the last run's
+  image — an erase would map A's coordinates onto B's state. Fixed upstream, where the review
+  said it belonged: `open_for` now calls `set_image(image)` unconditionally (`set_image(None)`
+  already clears the scene), making `has_image` truthful for every caller.
+- **I-3 (Minor, folded in)** — `_start_watch_from_row` now wraps `enable_watch` in
+  `except (OSError, ValueError, RuntimeError)` and falls through to its own not-available branch.
+  `is_dir()` does not cover `iterdir()`'s `PermissionError` or an `update_session` failure, and
+  because the call now happens *inside* `start_session`, an escape landed in `main_window`'s
+  `except` → `return` **before** `_set_mode(SESSION)`: a live session with the window still on
+  Library. Also closes the `is_dir()`/`iterdir()` TOCTOU window and the same exposure in
+  `resume_session`.
+- **I-4 (Minor)** — guarded `shots_discarded.emit` with try/`log.exception`, matching
+  `shot_analyzed`. It runs consumer code from inside `_discard_queued`, *before* `_active` is
+  reassigned, so an escaping raise leaves `end_session` half-done.
+- **I-6 (Minor)** — `_on_shots_discarded` no longer rebuilds the controller's reason format for
+  the singular case; one uniform `f"{cause}; {count} queued {noun} discarded"`. Test expectation
+  updated and logged in `.claude/test-change-log.md`.
+- **I-7 (Minor)** — `apply_run_edit`/`redetect_in_region`/`erase_in_circle` now take
+  `state: AnalysisState` instead of `Any`. `points: Any` kept (it is a `Signal(object)` payload).
+- Files: `groundscope/qt/session_view.py`, `groundscope/qt/session_controller.py`,
+  `groundscope/qt/widgets/inspect_drawer.py`; tests `tests/qt/test_cockpit.py` (+4),
+  `tests/qt/test_session_controller.py` (+2, 1 expectation edit).
+
+### Decisions
+- Kept `shots_discarded` exactly as designed — the review agreed the cause-as-data is the win, and
+  only the delivery timing needed restoring. The deferral now lives in the view, where the
+  clobbering happens, rather than back in the controller.
+- I-3 was not pinned by the first mutation check (the suite passed with the `except` narrowed), so
+  two tests were added specifically for it — one at the controller (transition completes,
+  `watch_folder_lost` fires) and one at the window (still switches to SESSION mode).
+- I-8 (PSD accent, `rail.set_excluded` removal) needs no action; already covered by the headline
+  test asserting `chips[stored].property("excluded")`.
+
+### Issues / Blockers
+- None. I-1, I-2 and I-3 each mutation-checked: reverting the deferral fails both ordering tests;
+  restoring `if image is not None` fails the stale-image test; narrowing the `enable_watch`
+  `except` fails both I-3 tests. Each fails only its own tests.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 7b: Library mode. Carry I-5 in — decide `rebuild_rail` from `session_id != self._session_id`
+  inside `_on_session_changed` rather than from the signal's identity, which makes the destructive
+  path structurally impossible for any same-session emitter (`recalibrate` today).
+
+### Plan Tracking
+- No plan-step change — 7a remains complete; this is a review-fix pass on the same scope. Gate:
+  full suite → **296 passed** (290 after the first 7a commit + 6 new), run 3x, 0 failures;
+  `ruff check .` clean; `ruff format --check` clean on all 12 touched files (10 pre-existing
+  unformatted files elsewhere in the repo are untouched); `from groundscope.qt.app import main`
+  imports; `git diff groundscope/core groundscope/analysis` empty.

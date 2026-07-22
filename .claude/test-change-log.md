@@ -485,3 +485,49 @@ the 7a brief, and (2) is a strengthening, not a relaxation.
 
 ### Follow-up Required
 - None. 21 tests were added alongside these edits, including one per changed behaviour.
+
+---
+
+[2026-07-22 19:40] - Test Change: single-discard message expectation
+
+### Original Behavior
+`tests/qt/test_cockpit.py::test_a_single_discarded_shot_still_reports_its_own_reason` asserted
+`messages == [f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}"]` — i.e. that a lone discard is
+reported with the controller's per-path *reason* string, verbatim.
+
+### Change Made
+Before: `assert messages == [f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}"]`
+After:  `assert messages == ["Session ended; 1 queued shot discarded"]`
+File: `tests/qt/test_cockpit.py`.
+
+### Justification
+7a review finding I-6. Task 7a.4's goal was to stop the *view* reasoning about the controller's
+reason-string format. The first pass only removed the parsing half (`reason.split(";")[0]`) and
+left the producing half: `_on_shots_discarded`'s singular branch rebuilt
+`f"{cause}; {QUEUED_SHOT_DISCARDED_MARKER}"`, which is exactly the string `_discard_queued` had
+already composed for `shot_failed`. Both sides would have had to move together on any format
+change. The view now formats one message uniformly from the count it was given
+(`f"{cause}; {count} queued {noun} discarded"`), and no longer references the marker constant at
+all in this path. The assertion changed because the *message* changed, by design; the test still
+pins "one discarded shot produces exactly one status message naming its cause".
+
+### Risk Assessment
+- Could this hide a bug? No. The assertion is still an exact-equality on the full message list, so
+  it is no weaker than before — it pins a different, deliberately chosen string. A regression that
+  dropped the count, the cause, or the message entirely still fails.
+- The marker constant remains covered where it actually matters: `ShotRail.mark_failed`'s
+  discarded-vs-error classification (`test_shot_rail_mark_failed_discarded_reason_yields_discarded_not_error`),
+  the view's per-file-error suppression, and
+  `test_discard_reasons_carry_the_shared_marker_the_rail_classifies_on`, which asserts the
+  producer side directly against the constant. None of those were touched.
+- Newly untested: nothing. The plural branch keeps `test_many_discarded_shots_report_once_with_a_count`.
+
+### Linked Code Changes
+- `groundscope/qt/session_view.py`: `_on_shots_discarded` now builds one message from `len(paths)`
+  with a singular/plural noun, and defers it via `QTimer.singleShot` (review I-1, separate fix).
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None. Five tests were added in the same pass pinning the review's other findings.

@@ -515,7 +515,58 @@ def test_a_single_discarded_shot_still_reports_its_own_reason(qtbot, view, contr
     controller.end_session()
     qtbot.waitUntil(lambda: bool(messages), timeout=2000)
 
-    assert messages == [f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}"]
+    # Same shape as the plural message, just with a count of one — the view no longer rebuilds
+    # the controller's per-path reason format to say it.
+    assert messages == ["Session ended; 1 queued shot discarded"]
+
+
+def test_ending_the_session_from_the_header_still_shows_the_discard_notice(qtbot, window, burr_set_id, monkeypatch):
+    """The discard notice must survive the caller's *own* status message.
+
+    Every other discard test calls ``controller.end_session()`` directly, which skips
+    ``_on_end_session_requested``'s trailing ``"Session ended"`` — so none of them ever covered
+    the ordering. ``showMessage`` keeps only the last message, so a synchronous discard notice is
+    simply erased and the user never learns three shots were dropped. This drives the real
+    gesture, through the real window, and asserts what the status bar actually ends up showing.
+    """
+    from groundscope.qt import session_view as module
+
+    controller = window.session_controller
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._busy = True  # so the submissions below queue rather than dispatch
+    for name in ("a.png", "b.png", "c.png"):
+        controller._queue.append(name)
+        controller.shot_queued.emit(name)
+
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        staticmethod(lambda *a, **k: module.QMessageBox.StandardButton.Yes),
+    )
+    window.session_view.header.end_session_button.click()
+
+    qtbot.waitUntil(lambda: "3 queued shots discarded" in window.statusBar().currentMessage(), timeout=2000)
+
+
+def test_starting_a_new_session_still_shows_the_discard_notice(window, burr_set_id, qtbot, monkeypatch):
+    """Same clobbering hazard on the other lifecycle path — here it is ``"Session started"``."""
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+
+    controller = window.session_controller
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._busy = True
+    for name in ("a.png", "b.png"):
+        controller._queue.append(name)
+        controller.shot_queued.emit(name)
+
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(burr_set_id=burr_set_id)
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+    window._new_session()
+
+    qtbot.waitUntil(lambda: "2 queued shots discarded" in window.statusBar().currentMessage(), timeout=2000)
 
 
 def test_a_genuine_error_reports_immediately_and_names_the_file(qtbot, view, controller, burr_set_id, tmp_path):
@@ -793,6 +844,46 @@ def test_evicting_a_different_runs_state_leaves_the_open_drawer_alone(qtbot, vie
 
     assert run_id in view._overlay_states
     assert view.drawer.erase_button.isEnabled()
+
+
+def test_opening_a_run_whose_image_is_gone_disables_the_tools_after_a_readable_one(
+    qtbot, view, controller, burr_set_id, good_image, tmp_path
+):
+    """6c.5's image half, which a viewer-level ``has_image`` check cannot answer by itself.
+
+    ``InspectDrawer.open_for`` used to skip ``set_image`` when handed ``None``, so the viewer kept
+    the *previous* run's pixmap. Opening a run whose file has since been deleted — while its
+    ``AnalysisState`` is still in the LRU cache — then found ``has_image`` True, enabled the tools,
+    and drew this run's cluster overlays over the last run's image. An erase gesture would map
+    coordinates read off image A onto state B.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    readable_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(readable_id)
+    assert view.drawer.erase_button.isEnabled()  # the good run: tools live, image on screen
+    assert view.drawer.viewer.has_image
+
+    # A second run whose image is gone, but whose detection geometry is still cached.
+    vanished_id = _persist_run(
+        controller.session_factory,
+        burr_set_id,
+        controller.active_session.id,
+        image_path=str(tmp_path / "deleted-since.png"),
+    )
+    controller.shot_analyzed.emit(vanished_id, view._overlay_states[readable_id])
+
+    view.rail.chip_clicked.emit(vanished_id)
+
+    assert not view.drawer.viewer.has_image  # the stale pixmap is gone, not inherited
+    assert not view.drawer.erase_button.isEnabled()
+    assert not view.drawer.region_button.isEnabled()
+    assert view.drawer.tools_hint_label.isVisible()
+    assert view.drawer.viewer._cluster_items == []
 
 
 def test_a_tool_gesture_with_no_cached_state_reports_instead_of_no_opping(view, controller, burr_set_id):
@@ -1236,6 +1327,31 @@ def test_new_session_hands_the_watch_folder_to_start_session_itself(window, burr
     assert recorded["watch_folder"] == str(folder)
     assert window.session_controller.is_watching
     assert window.session_controller.active_session.watch_folder == str(folder)
+
+
+def test_new_session_still_switches_to_session_mode_when_the_watch_fails(window, burr_set_id, tmp_path, monkeypatch):
+    """The harm I-3 names: an ``enable_watch`` failure now lands in ``_new_session``'s except
+    (the call moved inside ``start_session``), which returns before ``_set_mode(SESSION)`` — a
+    live session with the window still showing Library."""
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+    from groundscope.qt.widgets.mode_switch import SESSION
+
+    folder = tmp_path / "unreadable"
+    folder.mkdir()
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(burr_set_id=burr_set_id, watch_folder=str(folder))
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    def boom(_folder: str) -> None:
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(window.session_controller, "enable_watch", boom)
+
+    window._new_session()
+
+    assert window.session_controller.active_session is not None
+    assert window.stack.currentIndex() == SESSION
+    assert not window.session_controller.is_watching
 
 
 def test_new_session_with_an_unusable_watch_folder_still_reports_why(window, burr_set_id, tmp_path, monkeypatch):

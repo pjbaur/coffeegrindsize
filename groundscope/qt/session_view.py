@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
@@ -494,19 +494,25 @@ class SessionView(QWidget):
             self.status_message.emit(f"{Path(path).name}: {reason}")
 
     def _on_shots_discarded(self, paths: list[str], cause: str) -> None:
-        """Report a whole discard burst in one message.
+        """Report a whole discard burst in one message, on the next event-loop turn.
 
-        One message per shot would be N emits into a status bar that only ever shows the last,
-        so the user would see a single arbitrary filename and no idea three shots went. The
-        controller hands over the burst and its shared ``cause`` as data, so this needs no
-        deferral to collect the burst and no parsing to recover why it happened.
+        One message per shot would be N emits into a status bar that only ever shows the last, so
+        the user would see a single arbitrary filename and no idea three shots went. The
+        controller hands the burst and its shared ``cause`` over as data, so nothing here has to
+        accumulate emits or parse a reason string to recover why it happened.
+
+        The deferral is still load-bearing, for the *other* half of the problem: discards are
+        raised from inside ``end_session``/``start_session``, so the caller that invoked them
+        emits its own "Session ended" / "Session started" immediately afterwards — and a status
+        bar keeps only the last message. Reporting synchronously means the news that shots were
+        dropped is written and then erased before anyone sees it.
         """
         if not paths:
             return
-        if len(paths) == 1:
-            self.status_message.emit(f"{cause}; {QUEUED_SHOT_DISCARDED_MARKER}")
-            return
-        self.status_message.emit(f"{cause}; {len(paths)} queued shots discarded")
+        count = len(paths)
+        noun = "shot" if count == 1 else "shots"
+        message = f"{cause}; {count} queued {noun} discarded"
+        QTimer.singleShot(0, lambda: self.status_message.emit(message))
 
     def _ensure_chip(self, path: str) -> None:
         if path in self._chip_paths:

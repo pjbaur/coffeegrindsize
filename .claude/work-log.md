@@ -2378,3 +2378,115 @@ Review at `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-my
 - No plan-step change — 6.1–6.4 were already marked complete; this entry is test-hardening on top of
   that same scope. Gate green: `pytest tests/qt/test_cockpit_widgets.py -v` → 24 passed; full suite →
   181 passed; ruff check + format clean on touched files.
+
+[2026-07-22 14:20] - Phase 6b: cockpit interactive widgets (shot rail, calibration sheet, inspect drawer)
+
+### Context
+Task-brief dispatch for Phase 6b (plan steps 6.5–6.7): the cockpit's three interactive widgets.
+6a (header/PSD overlay/trend chart) is merged; 6c (`SessionView` assembly + controller wiring) is a
+separate dispatch and is explicitly out of scope here — `session_controller.py` and `main_window.py`
+were not touched.
+
+### Actions Taken
+- New `groundscope/qt/widgets/analysis_params_form.py`: `AnalysisParamsForm(QWidget)` — the shared
+  six-field editor (`max_cluster_axis`, `min_surface`, `min_roundness`, `reference_threshold`,
+  `maxcost`, `quick`) used by both the calibration sheet's session-level defaults and the inspect
+  drawer's per-run overrides, plus `is_at_baseline()`/`params_from_json()` helpers so the two dialogs
+  don't duplicate the field set or the "unchanged from baseline" comparison.
+- New `groundscope/qt/widgets/shot_rail.py`: `ShotChip`/`ShotRail`. Chips are dynamic-property
+  driven (`state` ∈ queued/analyzing/ok/error/discarded, plus an independent `excluded` bool) per
+  the `stepperPill`/`modeSwitchButton` QSS convention — no `:first-of-type`-style pseudo-states.
+  `add_queued`/`mark_started` key a chip by source path; `mark_finished` re-keys the *same* widget
+  instance to `run.id` (tracked via `_analyzing_key`, since shots process serially — only one chip
+  is ever "the one that just finished"); `mark_failed` distinguishes `discarded` (reason contains
+  "queued shot discarded" — a normal session-switch/end artifact, styled muted) from a real `error`
+  (message becomes the tooltip). Hit/miss badge only renders with a target and only on `state="ok"`
+  chips (`ShotChip.apply_target`); "analyzing" gets a cheap text-dot pulse via `QTimer`, no `QMovie`.
+  Click routing (`chip_clicked` vs `retry_requested`) reads the chip's *current* `state`/`key` at
+  click time via a `functools.partial(self._on_chip_clicked, chip)` connection made once at chip
+  creation — avoids having to reconnect signals across the path→run_id re-key.
+- New `groundscope/qt/dialogs/calibration_sheet.py`: `CalibrationSheet(QDialog)`. Owns a private
+  `AnalysisController`; the threshold slider only ever calls `apply_threshold` (never
+  `detect_particles`) behind a 150ms `QTimer.singleShot`-style debounce (`_debounce.start()` on every
+  tick, cancelling the pending fire). `apply_threshold`'s result image is pushed into the viewer via
+  `set_image`, which — importantly — clears the whole `QGraphicsScene`, so the reference line is
+  redrawn afterward from stored endpoints rather than assumed to survive. `pixel_scale` is
+  `pixel_length / physical_mm`, live-updated on both the reference-line signal and the physical-length
+  spinbox; OK is gated on both being present. This is also the new home for `SELECT_REFERENCE` (see
+  Decisions below).
+- New `groundscope/qt/widgets/inspect_drawer.py`: `InspectDrawer(QWidget)`. New home for
+  `SELECT_REGION`/`ERASE` (region/erase buttons drive `ImageViewer.set_mode`; the viewer's own
+  `region_polygon_selected`/`erase_requested` signals are forwarded outward untouched — the drawer
+  never runs analysis). `open_for` computes a baseline `AnalysisParams` from the run's own
+  `params_json` if present, else the passed-in `session_params`, and seeds the params form from it;
+  "Re-analyze" emits `None` when the form is still `is_at_baseline()`-true and a dict only when it
+  diverges — this is what makes an untouched drawer preserve NULL/"session params apply" semantics
+  instead of persisting a full default dict. `close()` is the inherited `QWidget.close()`;
+  `closeEvent` is overridden (not `close()` itself) to emit `closed`, since Qt sends `QCloseEvent` on
+  `close()` for child widgets too, not just top-level windows.
+- `groundscope/qt/dialogs/__init__.py`: added `CalibrationSheet`/`CalibrationValues` to the
+  aggregator import/`__all__`, matching how `main_window.py` already imports the other dialogs (6c
+  will need this import path; `main_window.py` itself was not touched).
+- `resources/styles/groundscope.qss`: added `shotChip` state/excluded selectors and a
+  `MetricTag[hit=...]` pair for the badge, following the existing `calibrationChip`/`stepperPill`
+  boolean-dynamic-property pattern.
+- New `tests/qt/test_cockpit_interactive.py` (24 tests): rail chip lifecycle/re-keying/ordering/
+  badge/click-routing/missing-thumbnail; calibration sheet OK-gating, pixel-scale math, and — the
+  one the brief flagged as most load-bearing — the slider-debounce/never-detect-particles guarantee;
+  inspect drawer pre-fill, None-vs-dict reanalyze payload, region/erase mode switching (including
+  toggle-back-to-IDLE on a second click and mutual exclusivity when switching tools), exclude
+  toggle, grind-setting edit, `closed()`.
+
+### Decisions
+- **Orphaned viewer modes (tracked obligation, resolved):** Phase 5 removed `StepPanel`, which held
+  the only buttons reaching `SELECT_REFERENCE`/`SELECT_REGION`/`ERASE`. Confirmed via
+  `grep -rn StepPanel groundscope tests` that nothing else references it. `CalibrationSheet` now owns
+  `SELECT_REFERENCE`; `InspectDrawer` owns `SELECT_REGION`/`ERASE`. All three are reachable again.
+- **`ShotChip` click routing via `functools.partial`, not signal reconnection:** re-keying a chip
+  (`mark_finished`) only changes `chip.key`/`chip.property("state")`; the one `clicked.connect(...)`
+  made at chip creation stays valid because the handler reads both off the chip at click time.
+  Simpler and less error-prone than disconnecting/reconnecting a lambda on every re-key.
+- **`InspectDrawer.open_for` does not populate detection overlays from the run.** Persisted runs
+  carry summary metrics + `psd_json`, not raw cluster geometry (per the brief's duck-typed field
+  list), and the drawer must not run analysis itself. Documented in the module docstring:
+  `drawer.viewer.set_cluster_overlays(...)` (already public via `ImageViewer`) is 6c's job after a
+  reanalysis completes.
+- **Recalibration does not reseed the reference line.** Only the scalar `pixel_scale` is persisted
+  (spec §4), not the line's endpoints, so `CalibrationSheet(initial_threshold=..., initial_params=...)`
+  reseeds threshold/params but always starts with the reference line undrawn — there is nothing to
+  reseed it from.
+- Did not touch `image_viewer.py` — no blocker arose; both new widgets consume its existing public
+  surface (`set_mode`, `set_image`, `set_reference_line`, `set_cluster_overlays`, its three signals).
+- **Region/erase buttons are independent `QCheckable` buttons, not a `QButtonGroup`.** A first pass
+  wired `clicked` to always force the button's own mode regardless of its new checked state, which
+  meant clicking an already-active tool re-affirmed it instead of toggling back to `IDLE`. Fixed to
+  read the click's own `checked` bool (`ViewerMode.SELECT_REGION if checked else ViewerMode.IDLE`)
+  while `_set_tool_mode` still re-syncs *both* buttons' checked state from the resulting mode, which
+  is what keeps them mutually exclusive when switching from one tool straight to the other.
+
+### Issues / Blockers
+- None blocking. Mutation-checked the two assertions judged highest-risk-of-being-vacuous: (1)
+  neutered the debounce (`_on_threshold_slider_changed` calling `_apply_threshold()` directly instead
+  of arming the timer) — `test_calibration_sheet_slider_debounces_and_never_calls_detect_particles`
+  failed as expected (3 calls instead of 1, wrong final args no longer isolated); (2) neutered the
+  discarded-reason detection in `mark_failed` (`state = "error"` unconditionally) —
+  `test_shot_rail_mark_failed_discarded_reason_yields_discarded_not_error` failed as expected. Both
+  files restored from backup and diffed clean before finalizing; full suite re-run green after restore.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 6c: `SessionView` assembly + `SessionController`/`main_window.py` wiring — instantiate `ShotRail`/
+  `CalibrationSheet`/`InspectDrawer`, connect `SessionController`'s `shot_started`/`shot_queued`/
+  `shot_finished`/`shot_failed`/`needs_calibration` signals to the rail and calibration sheet, wire
+  `InspectDrawer`'s `reanalyze_requested`/`exclude_toggled`/`grind_setting_edited` to
+  `SessionController.reanalyze_run`/`exclude_run`/a grind-setting update path, and route
+  `region_selected`/`erase_requested` to a per-inspect `AnalysisController` (the drawer intentionally
+  does not own one).
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 6, tasks 6.5–6.7: complete (this
+  dispatch). 6.8–6.9 (`SessionView` assembly + its own test file) remain for 6c. Gate green:
+  `QT_QPA_PLATFORM=offscreen pytest tests/qt/test_cockpit_interactive.py -v` → 24 passed; full suite →
+  205 passed (181 baseline + 24 new); ruff check + format clean on touched files.

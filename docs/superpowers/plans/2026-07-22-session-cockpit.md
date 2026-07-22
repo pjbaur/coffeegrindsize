@@ -365,20 +365,20 @@ grind prompt, calibration sheet, inspect drawer.
   order for NULL/unparseable), Y = D50 µm with span drawn as an error band; target band shaded
   horizontally. Excluded runs omitted. `set_runs(runs, target)`. (Phase 6a)
 
-- [ ] **6.5** `ShotRail(QWidget)` fixed ~96px, horizontal scroll (`QScrollArea`). One `ShotChip` per
+- [x] **6.5** `ShotRail(QWidget)` fixed ~96px, horizontal scroll (`QScrollArea`). One `ShotChip` per
   run, newest left: thumbnail, grind setting, D50, hit/miss badge vs target (no badge when target is
   None). Chip states: normal, analyzing (spinner), queued, error (message tooltip; click → retry or
   open inspect). Excluded chips render grayed. Signals: `chip_clicked(int)`, `retry_requested(str)`.
   `add_pending(path)`, `mark_finished(SavedRun)`, `mark_failed(path, error)`.
 
-- [ ] **6.6** `CalibrationSheet(QDialog)` modal: shows the image (reuse `ImageViewer` in
+- [x] **6.6** `CalibrationSheet(QDialog)` modal: shows the image (reuse `ImageViewer` in
   `SELECT_REFERENCE` mode), user draws a reference line, enters physical length → pixel scale; a
   threshold slider drives a **thresholded-pixel preview** (call `AnalysisController.apply_threshold`
   and show `state.img_threshold` — cheap; do NOT run `detect_particles` per tick). `values()` →
   `(pixel_scale, threshold, params_json)` → `recalibrate` / session defaults. Cancel discards the shot
   and leaves the session uncalibrated (spec §6).
 
-- [ ] **6.7** `InspectDrawer(QWidget)` sliding overlay (~80% height over the chart row). Reuses
+- [x] **6.7** `InspectDrawer(QWidget)` sliding overlay (~80% height over the chart row). Reuses
   `ImageViewer` with detection overlay + erase/region tools; per-run parameter overrides (persisted to
   `runs.params_json`; NULL ⇒ session params); editable grind-setting field; "Re-analyze"
   (→ `reanalyze_run`); "Exclude from session" (→ `exclude_run`, chip greys, dropped from trend+overlay).

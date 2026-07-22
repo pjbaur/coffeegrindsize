@@ -88,11 +88,20 @@ def test_sidebar_tree_populates_from_repository(qtbot, session_factory):
 
 
 def test_sidebar_emits_run_open_requested(qtbot):
+    """Double-clicking a run node opens it, regardless of which collection view built the tree.
+
+    Previously exercised via the flat ``set_run_list`` smart-collection path, retired by 7b-2
+    along with the Library workspace it served (spec §3 collections are Grinder > Burr Set >
+    Session > Run only). ``_activate_index``'s NODE_RUN branch is unchanged and still live for
+    every real tree ``set_collections`` builds, so this now goes through that path instead.
+    """
     sidebar = Sidebar()
     qtbot.addWidget(sidebar)
-    run = SimpleNamespace(id=42, captured_at=None, grind_setting="12", favorite=False)
-    sidebar.set_run_list("All Samples", [run])
-    run_index = sidebar.model.item(2).child(0).index()
+    run = SimpleNamespace(id=42, session_id=None, captured_at=None, grind_setting="12", favorite=False)
+    burr_set = SimpleNamespace(id=1, name="Test Burrs", rotation_count=None, sessions=[], runs=[run])
+    grinder = SimpleNamespace(id=1, name="Test Grinder", burr_sets=[burr_set])
+    sidebar.set_collections([grinder])
+    run_index = sidebar.model.item(2).child(0).child(0).index()
 
     with qtbot.waitSignal(sidebar.run_open_requested) as blocker:
         sidebar._activate_index(run_index)

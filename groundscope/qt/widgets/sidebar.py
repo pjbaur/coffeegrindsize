@@ -133,15 +133,6 @@ class Sidebar(QFrame):
                     burr_item.appendRow(self._make_item(_run_label(run), NODE_RUN, _object_id(run), run))
         self.tree.expandToDepth(1)
 
-    def set_run_list(self, title: str, runs: Iterable[Any]) -> None:
-        """Show a flat smart collection of runs below the fixed smart entries."""
-        self._reset_model()
-        root = self._make_item(title, NODE_ALL_SAMPLES if title == "All Samples" else NODE_FAVORITES, None, None)
-        self.model.appendRow(root)
-        for run in runs:
-            root.appendRow(self._make_item(_run_label(run), NODE_RUN, _object_id(run), run))
-        self.tree.expandToDepth(0)
-
     def selected_node(self) -> SidebarNode | None:
         return self._node_from_index(self.tree.currentIndex())
 

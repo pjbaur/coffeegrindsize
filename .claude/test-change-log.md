@@ -1159,3 +1159,56 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:50] - Test Change: test_sidebar_emits_run_open_requested (rewritten, not deleted)
+
+### Original Behavior
+- Built a flat run list via `Sidebar.set_run_list("All Samples", [run])`, then called
+  `sidebar._activate_index(run_index)` on the resulting run node and asserted
+  `run_open_requested` fired with the run's id.
+
+### Change Made
+- `groundscope/qt/widgets/sidebar.py`: removed the `set_run_list` method.
+- `tests/qt/test_sidebar.py`: rewrote the test to build the tree via `set_collections`
+  (grinder → burr set → legacy run, i.e. a run with `session_id=None` hanging directly under its
+  burr set per the existing "legacy runs" branch) instead of `set_run_list`, then exercises the
+  same `_activate_index(run_index)` call and the same assertion. Test name and the behavior it
+  pins (double-click a run node → `run_open_requested(run.id)`) are unchanged.
+
+### Justification
+- Is this fixing the test or hiding a bug? Neither of the risky kinds. `grep -rn set_run_list
+  groundscope/ tests/` showed only the method's own definition and this one test calling it — no
+  production pane builds the flat "All Samples"/"Favorites" smart-collection view `set_run_list`
+  existed for; `Sidebar`'s own docstring documents that image import and analysis both moved out
+  of the sidebar in the redesign, and collections are now strictly Grinder > Burr Set > Session >
+  Run (spec §3). So `set_run_list` itself is correctly dead and removed.
+- However, `_activate_index`'s `NODE_RUN` branch (the thing this test actually verifies —
+  double-clicking a run node emits `run_open_requested`) is *not* dead: it is exercised by every
+  real tree `set_collections` builds, i.e. every actual Library sidebar interaction. This test
+  was its only coverage (confirmed via
+  `grep -rn "_activate_index\|run_open_requested" tests/qt/*.py` — the only other
+  `run_open_requested` use, in `test_main_window_open_run_shows_the_run_detail_pane`, emits the
+  signal directly rather than through a double-click, so it doesn't cover `_activate_index`).
+  Deleting the test outright rather than rewriting it would have silently dropped coverage of
+  live, real-tree double-click behavior — the CLAUDE.md test-integrity rule this whole log exists
+  to guard against. Rewriting to build the same tree shape via the live `set_collections` API
+  preserves the exact behavior under test while dropping only the dead ingredient
+  (`set_run_list`).
+
+### Risk Assessment
+- Could this hide a real bug? No — the assertion and the code path it drives
+  (`_activate_index` → `run_open_requested`) are identical to before; only how the tree is built
+  changed, from a retired helper to the live one.
+- What now goes untested? Nothing. Coverage of double-click-to-open is preserved rather than
+  lost.
+
+### Linked Code Changes
+- `groundscope/qt/widgets/sidebar.py`: removed `set_run_list`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

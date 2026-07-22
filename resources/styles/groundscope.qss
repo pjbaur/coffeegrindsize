@@ -17,6 +17,24 @@ QFrame#Sidebar {
     border: none;
 }
 
+QFrame#SessionHeader {
+    background: #FFFFFF;
+    border: 1px solid #E5E0D8;
+    border-radius: 12px;
+}
+
+QPushButton[calibrationChip="true"] {
+    border-radius: 12px;
+    padding: 4px 12px;
+    background: #F5F2EE;
+    color: #6F665D;
+}
+
+QPushButton[calibrationChip="true"][calibrated="true"] {
+    background: #E4EEE4;
+    color: #3F7D3F;
+}
+
 QPushButton {
     padding: 8px 14px;
     border-radius: 8px;

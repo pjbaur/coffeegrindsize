@@ -2244,3 +2244,84 @@ Addressing `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-m
   review per reviewer instruction). Gate green: `pytest tests/qt/ -v` → 50 passed; full suite → 157
   passed (153 prior + 4 new: 2 Analyze-menu tests, 2 ModeSwitch tests); golden snapshot intact; ruff
   check + format clean.
+
+[2026-07-22 12:40] - Phase 6a: Cockpit presentation widgets
+
+### Context
+Phase 6 (Session Cockpit) split into three dispatches; this is 6a — standalone presentation
+widgets only, no `SessionController`/`main_window.py` wiring (owned by 6b/6c). Plan tasks 6.1–6.4
+(`docs/superpowers/plans/2026-07-22-session-cockpit.md`).
+
+### Actions Taken
+- `groundscope/qt/dialogs/new_session.py` (new): `NewSessionValues` frozen dataclass + `NewSessionDialog`,
+  mirroring `new_burr_set.py`'s pattern. Grinder combo drives a cascading burr-set combo populated
+  from `grinder.burr_sets` (duck-typed, same relationship attribute `main_window.py`/`sidebar.py`
+  already read). Target D50/tolerance spins use the `new_run.py` dose-spin "Not set" sentinel
+  (0.0 → `None`). Watch folder via `QFileDialog.getExistingDirectory`. OK enabled only once a burr
+  set is chosen. Registered in `groundscope/qt/dialogs/__init__.py`.
+- `groundscope/qt/widgets/session_header.py` (new): `SessionHeader(QFrame)`, fixed 64px,
+  `objectName("SessionHeader")`. `update_from_session(session, *, grinder_name=None,
+  burr_set_name=None)` reads a duck-typed session-like object or clears to an inactive state on
+  `None`. Calibration chip uses a `calibrationChip`/`calibrated` dynamic-property pair (QSS below).
+  `set_watch_state(folder)` blocks signals so 6c can bind it to the controller's
+  `watch_folder_changed` without an emit loop. Signals `recalibrate_requested`, `watch_toggled(bool)`,
+  `end_session_requested`.
+- `groundscope/qt/widgets/session_psd_chart.py` (new): `SessionPsdChart(QFrame)`, matplotlib
+  `FigureCanvasQTAgg` embedded exactly like `histogram_panel.py` (untouched — stays for Library run
+  detail). `set_runs(runs, *, target=None, current_run_id=None)` plots each run's `psd_json` as a
+  bin-centre curve on a log x-axis; current run (explicit id, else newest by `captured_at`) solid +
+  `theme.ACCENT`, others ghosted (`theme.TEXT_MUTED`, alpha 0.35). Optional vertical target band
+  (`axvspan`) or line (`axvline`) when tolerance is `None`. Structurally invalid `psd_json` (missing
+  keys, or `len(edges_um) != len(mass_frac) + 1`) is skipped per-run rather than raising; falls back
+  to the shared empty-state (mirrors `histogram_panel._show_empty`) if nothing plots.
+- `groundscope/qt/widgets/trend_chart.py` (new): `TrendChart(QFrame)`, same embedding. X-axis rule
+  implemented exactly per brief: numeric `grind_setting` axis only if every included run parses as
+  `float`, else ALL points fall back to 1-indexed shot order (oldest→newest by `captured_at`, ties
+  by `id`) — never mixed. Span (D90/D10 ratio) visualized as `[d50/sqrt(span), d50*sqrt(span))]`
+  shaded via `fill_between`; points without `span` collapse the band to zero width there. Optional
+  horizontal target band (`axhspan`/`axhline`). Both conventions documented in the class docstring
+  per the brief's requirement.
+- `resources/styles/groundscope.qss`: added `QFrame#SessionHeader` (mirrors the `Card` look) and
+  `QPushButton[calibrationChip="true"]` / `[calibrated="true"]` rules — dynamic properties, no
+  pseudo-states, per the `stepperPill`/`segment` convention already in the file.
+- `tests/qt/test_cockpit_widgets.py` (new, 19 tests): offscreen, `SimpleNamespace` run stubs only
+  (no analysis pipeline). Covers the dialog's OK-gating and "unset" round-trip, the header's
+  calibrated/uncalibrated chip + no-target label + all three signals + the no-emit guarantee on
+  `set_watch_state`, both charts' curve/point counts (incl. excluded/psd-less/NaN-d50 omission),
+  no-target-draws-no-band vs. target-draws-a-band (`ax.patches` for `axvspan`/`axhspan` vs.
+  `ax.collections` for the span `fill_between`, confirmed distinct via a quick matplotlib probe),
+  the trend chart's numeric-vs-shot-order axis switch (including the exact expected x/y values for
+  the fallback case), and empty/malformed input never raising.
+
+### Decisions
+- Grinder/burr-set cascading combo reads `grinder.burr_sets` directly (an already-established duck
+  read, not a new convention) rather than taking a separate flat `burr_sets` list, since the brief's
+  constructor signature is `__init__(self, grinders=None, ...)` only.
+- PSD/trend charts stay duck-typed (no `SavedRun`/`LoadedRun`/`Run` import) so Phase 7's Library
+  session detail can reuse them unchanged, per the brief's explicit constraint.
+- Span-band and target-band live in different matplotlib collections (`ax.collections` vs.
+  `ax.patches`) by construction (`fill_between` vs. `axvspan`/`axhspan`), which made "no target ⇒ no
+  band" independently testable from the span ribbon without extra bookkeeping.
+
+### Issues / Blockers
+- None blocking. Full suite: 176 passed (157 baseline + 19 new, reconciles exactly). `ruff check .`
+  clean repo-wide; `ruff format --check` clean on every file this dispatch touched (pre-existing
+  unformatted files elsewhere in the repo are out of scope). Observed the same intermittent
+  `libshiboken: Internal C++ object (FigureCanvasQTAgg) already deleted` teardown message noted in
+  the Phase 5 entry above, on 1 of 4 full-suite runs; did not fail any test and did not reproduce on
+  the other 3 runs — consistent with that entry's pre-existing GC-timing race, not something this
+  dispatch introduced (canvases here are held as `self.canvas`/`self._figure` instance attributes,
+  never throwaway, per the brief's explicit guard against that race).
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 6b: shot rail, calibration sheet, inspect drawer (interactive widgets).
+- 6c: `SessionView` assembly + `SessionController`/`main_window.py` wiring — connects
+  `SessionHeader`/`SessionPsdChart`/`TrendChart` to real session data and the controller's signals.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 6, tasks 6.1–6.4: complete (this
+  dispatch). 6.5–6.9 remain for 6b/6c. Gate green: `pytest tests/qt/test_cockpit_widgets.py -v` → 19
+  passed; full suite → 176 passed; ruff check + format clean on touched files.

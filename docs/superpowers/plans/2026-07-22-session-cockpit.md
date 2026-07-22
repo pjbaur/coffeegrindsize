@@ -346,22 +346,24 @@ grind prompt, calibration sheet, inspect drawer.
 `widgets/trend_chart.py`, `widgets/shot_rail.py`, `widgets/inspect_drawer.py`,
 `dialogs/calibration_sheet.py`, `dialogs/new_session.py`; `tests/qt/test_cockpit.py`.
 
-- [ ] **6.1** `NewSessionDialog` (mirror `new_burr_set.py`): pick grinder+burr set, optional bean,
+- [x] **6.1** `NewSessionDialog` (mirror `new_burr_set.py`): pick grinder+burr set, optional bean,
   optional target D50 µm + tolerance, optional watch folder. `values()`/`payload()` → `start_session`.
+  (Phase 6a: `values()` shipped; `payload()` deferred to 6c, which owns `start_session` wiring.)
 
-- [ ] **6.2** `SessionHeader(QWidget)` fixed ~64px: grinder · burr set · bean · target · calibration
+- [x] **6.2** `SessionHeader(QWidget)` fixed ~64px: grinder · burr set · bean · target · calibration
   chip (`✓ 21.4 pix/mm`, click → recalibrate), watch-folder toggle, End Session button. Signals:
   `recalibrate_requested()`, `watch_toggled(bool)`, `end_session_requested()`. `update_from_session(session)`.
+  (Phase 6a)
 
-- [ ] **6.3** `SessionPsdChart(QFrame)` — matplotlib `FigureCanvasQTAgg` drawing overlaid PSD curves
+- [x] **6.3** `SessionPsdChart(QFrame)` — matplotlib `FigureCanvasQTAgg` drawing overlaid PSD curves
   from stored `psd_json` (current run solid; previous session runs ghosted; optional target band as a
   shaded vertical region at `target_d50_um ± tolerance`). This is a NEW widget; the existing
   `HistogramPanel` is untouched and stays for Library run detail. `set_runs(runs, target)` where each
-  run carries `psd_json`; step/line plot per curve from `{edges_um, mass_frac}`.
+  run carries `psd_json`; step/line plot per curve from `{edges_um, mass_frac}`. (Phase 6a)
 
-- [ ] **6.4** `TrendChart(QFrame)` — matplotlib. X = grind setting (numeric parse; fallback = shot
+- [x] **6.4** `TrendChart(QFrame)` — matplotlib. X = grind setting (numeric parse; fallback = shot
   order for NULL/unparseable), Y = D50 µm with span drawn as an error band; target band shaded
-  horizontally. Excluded runs omitted. `set_runs(runs, target)`.
+  horizontally. Excluded runs omitted. `set_runs(runs, target)`. (Phase 6a)
 
 - [ ] **6.5** `ShotRail(QWidget)` fixed ~96px, horizontal scroll (`QScrollArea`). One `ShotChip` per
   run, newest left: thumbnail, grind setting, D50, hit/miss badge vs target (no badge when target is

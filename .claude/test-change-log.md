@@ -1119,3 +1119,43 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:45] - Test Change: test_new_run_dialog_payload (deleted)
+
+### Original Behavior
+- In `tests/qt/test_sidebar.py`, constructed a `NewRunDialog`, filled in its fields, and asserted
+  `payload()` returned the expected dict.
+
+### Change Made
+- Deleted the test function from `tests/qt/test_sidebar.py` (its `NewRunDialog` import was local
+  to the function body, so no module-level import needed trimming).
+- Linked deletion: `groundscope/qt/dialogs/new_run.py` (`NewRunDialog`, `NewRunValues`) removed
+  outright; its re-export dropped from `groundscope/qt/dialogs/__init__.py`.
+
+### Justification
+- `grep -rn NewRunDialog groundscope/ tests/` before this change showed only the dialog's own
+  definition, its `dialogs/__init__.py` registration, and this test — no production code
+  (`sidebar.py`, `main_window.py`, `library_view.py`, `library/*.py`) constructs it. `Sidebar`'s
+  own docstring/comment confirms why: the signal that used to open this dialog
+  (`new_run_requested`) was replaced by `new_session_requested` when 7b-2 retired the Library
+  workspace a run used to be manually created against — "the only way a run gets created" is now
+  starting a session. The prior phase's work-log named `NewRunDialog` a Phase 8 cleanup candidate.
+
+### Risk Assessment
+- Could this hide a real bug? No — no live code path opens a `NewRunDialog`.
+- What now goes untested? Nothing live. Runs are now created by
+  `SessionController`/`session_controller.py` from captured shots, covered by
+  `tests/qt/test_session_controller.py` and `tests/qt/test_cockpit.py`.
+
+### Linked Code Changes
+- `groundscope/qt/dialogs/new_run.py` deleted.
+- `groundscope/qt/dialogs/__init__.py`: dropped the `new_run` import and its two `__all__`
+  entries.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

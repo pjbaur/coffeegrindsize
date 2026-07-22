@@ -117,25 +117,6 @@ def test_main_window_open_run_shows_the_run_detail_pane(qtbot, tmp_path, session
     assert library.run_pane.d50_label.text() == "500 µm"
 
 
-def test_new_run_dialog_payload(qtbot):
-    from groundscope.qt.dialogs import NewRunDialog
-
-    burr_set = SimpleNamespace(id=7, name="SSP MP")
-    dialog = NewRunDialog([burr_set], selected_burr_set_id=7, image_path="/tmp/image.png")
-    qtbot.addWidget(dialog)
-    dialog.grind_setting_edit.setText("5.1")
-    dialog.dose_spin.setValue(20.0)
-    dialog.favorite_check.setChecked(True)
-
-    payload = dialog.payload()
-
-    assert payload["burr_set_id"] == 7
-    assert payload["image_path"] == "/tmp/image.png"
-    assert payload["grind_setting"] == "5.1"
-    assert payload["dose_g"] == 20.0
-    assert payload["favorite"] is True
-
-
 # ---------------------------------------------------------------------------
 # Phase 7b-1: Session level (spec §3/§4)
 # ---------------------------------------------------------------------------

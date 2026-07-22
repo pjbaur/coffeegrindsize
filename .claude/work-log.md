@@ -2325,3 +2325,56 @@ widgets only, no `SessionController`/`main_window.py` wiring (owned by 6b/6c). P
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 6, tasks 6.1–6.4: complete (this
   dispatch). 6.5–6.9 remain for 6b/6c. Gate green: `pytest tests/qt/test_cockpit_widgets.py -v` → 19
   passed; full suite → 176 passed; ruff check + format clean on touched files.
+
+[2026-07-22 12:55] - Phase 6a: review follow-up (test-coverage gaps + 2 minors)
+
+### Context
+Whole-branch reviewer approved 6a's implementation with no functional bugs, but flagged 2 Important
+test-coverage gaps (correctly-implemented code with zero regression protection) and 2 cheap Minors.
+Review at `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-myfork/e9f50f60-2169-4688-ab43-6c850955e1a6/scratchpad/task-6a-review.md`.
+
+### Actions Taken
+- `tests/qt/test_cockpit_widgets.py`: +5 tests. `test_trend_chart_span_band_drawn_when_span_present`
+  / `..._no_span_band_when_span_absent` / `..._partial_span_pinches_the_band_where_span_is_missing`
+  close Important-1 (span `fill_between` had no assertion anywhere); the partial test reads the
+  `PolyCollection`'s path vertices directly to confirm the ribbon is wide where `span` is present and
+  pinched to `d50` where it's `None`, matching the docstring. `test_session_psd_chart_target_without_tolerance_draws_single_line`
+  / `test_trend_chart_target_without_tolerance_draws_single_line` close Important-2 (the
+  `axvline`/`axhline` branch was never executed by any test); each asserts the line count grows by
+  exactly one and checks `linestyle`/`color`, per the reviewer's flagged trap that `ax.lines` already
+  holds the data curves. `test_trend_chart_excludes_excluded_and_nan_d50_runs` now includes a real
+  `float("nan")` run alongside the `None` one, so the name matches the coverage (Minor).
+- `groundscope/qt/dialogs/new_session.py::set_grinders`: wrapped `grinder_combo.setCurrentIndex(...)`
+  in `blockSignals(True)/(False)`, mirroring `set_watch_state`'s existing pattern, so
+  `_on_grinder_changed` no longer fires mid-setup and populates the burr-set combo with no selection
+  before the explicit `_populate_burr_sets(selected_burr_set_id=...)` call redoes it (Minor).
+- Mutation-checked both Important fixes before trusting them: temporarily neutered the
+  `fill_between` call and, separately, the `tolerance is None` branch in both charts' target-band
+  helpers (backed up first, restored after) — all 4 new assertions failed as expected (2 with a
+  count mismatch, 2 with a `TypeError` from the `axvspan`/`axhspan` fallback choking on
+  `target_tolerance_um=None`), confirming the new tests are not vacuous. Restored both files from
+  backup and re-ran the full suite clean before finalizing.
+- Verified the `set_grinders` fix with an instrumented spy: `_populate_burr_sets` call count for
+  `NewSessionDialog([grinder], selected_burr_set_id=7)` dropped from 2 to 1, end state unchanged.
+
+### Decisions
+- Did not address the review's remaining Minor (shared matplotlib scaffolding duplicated across
+  `session_psd_chart.py`/`trend_chart.py`) or the QSS hardcoded-hex note — both explicitly marked
+  "NOT now, deferred to the whole-branch review" in the review and the dispatch instructions.
+
+### Issues / Blockers
+- None. Full suite: 181 passed (176 prior + 5 new), stable across 2 repeat runs. `ruff check .`
+  clean; `ruff format --check` clean on all 4 touched files.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 6b/6c as before (shot rail, calibration sheet, inspect drawer; `SessionView` assembly + wiring).
+- Whole-branch review may still want the shared-scaffolding factor and QSS hex-vs-theme.py
+  discussion noted above; deliberately left open per the review's own deferral.
+
+### Plan Tracking
+- No plan-step change — 6.1–6.4 were already marked complete; this entry is test-hardening on top of
+  that same scope. Gate green: `pytest tests/qt/test_cockpit_widgets.py -v` → 24 passed; full suite →
+  181 passed; ruff check + format clean on touched files.

@@ -116,7 +116,11 @@ class NewSessionDialog(QDialog):
         if selected_grinder_id is not None:
             index = self.grinder_combo.findData(int(selected_grinder_id))
             if index >= 0:
+                # Blocked so this doesn't fire _on_grinder_changed and populate the burr-set combo
+                # with no selection, only for the explicit call below to immediately redo it.
+                self.grinder_combo.blockSignals(True)
                 self.grinder_combo.setCurrentIndex(index)
+                self.grinder_combo.blockSignals(False)
 
         self._populate_burr_sets(selected_burr_set_id=selected_burr_set_id)
         self._update_ok_state()

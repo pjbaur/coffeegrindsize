@@ -81,7 +81,7 @@ def test_sidebar_tree_populates_from_repository(qtbot, session_factory):
     window = MainWindow(session_factory=session_factory)
     qtbot.addWidget(window)
 
-    texts = _model_texts(window.sidebar.model)
+    texts = _model_texts(window.library_view.sidebar.model)
     assert "All Samples" in texts
     assert "Favorites" in texts
     assert "Niche Zero" in texts
@@ -112,10 +112,10 @@ def test_main_window_open_run_loads_image(qtbot, tmp_path, session_factory):
     with qtbot.waitSignal(window.controller.state_changed):
         window._open_run(run_id)
 
-    assert window.image_viewer.has_image
+    assert window.library_view.image_viewer.has_image
     assert window.controller.state.img_source.size == (26, 18)
     assert window.controller.selected_run_id == run_id
-    assert window.diameter_card.value_label.text() == "500 μm"
+    assert window.library_view.diameter_card.value_label.text() == "500 μm"
 
 
 def test_save_report_creates_run_and_assets(qtbot, tmp_path, monkeypatch, session_factory):

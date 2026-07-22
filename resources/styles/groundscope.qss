@@ -100,6 +100,28 @@ QSplitter::handle:vertical {
     height: 1px;
 }
 
+QPushButton[modeSwitchButton="true"] {
+    border-radius: 0px;
+    padding: 6px 18px;
+    background: #F5F2EE;
+    color: #6F665D;
+}
+
+QPushButton[modeSwitchButton="true"]:first-of-type {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+}
+
+QPushButton[modeSwitchButton="true"]:last-of-type {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+QPushButton[modeSwitchButton="true"][active="true"] {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
 QFrame[stepperPill="true"] {
     border-radius: 14px;
     padding: 4px 12px;

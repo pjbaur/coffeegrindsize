@@ -1,18 +1,16 @@
-"""Groundscope main window."""
+"""Groundscope main window: the two-mode Session/Library shell (spec §1)."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QMainWindow,
     QMessageBox,
-    QSplitter,
-    QToolBar,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -25,147 +23,160 @@ from groundscope.data.db import session_scope
 from groundscope.data.models import BurrSet, Grinder
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog, NewRunDialog
-from groundscope.qt.widgets.histogram_panel import HistogramPanel
-from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
-from groundscope.qt.widgets.metric_card import DiameterCard, ParticlesCard, QualityCard, UniformityCard
-from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN, Sidebar
-from groundscope.qt.widgets.step_panel import StepPanel
-from groundscope.qt.widgets.stepper import StepperBar
+from groundscope.qt.library_view import LibraryView
+from groundscope.qt.session_controller import SessionController
+from groundscope.qt.session_view import SessionView
+from groundscope.qt.widgets.image_viewer import ViewerMode
+from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
+from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, controller: QtAnalysisController | None = None, parent=None, **controller_options) -> None:
+    def __init__(
+        self,
+        controller: QtAnalysisController | None = None,
+        session_controller: SessionController | None = None,
+        parent=None,
+        *,
+        session_factory=None,
+        data_dir=None,
+        **controller_options,
+    ) -> None:
         super().__init__(parent)
-        self.controller = controller if controller is not None else QtAnalysisController(parent=self, **controller_options)
+        self.controller = (
+            controller
+            if controller is not None
+            else QtAnalysisController(
+                parent=self, session_factory=session_factory, data_dir=data_dir, **controller_options
+            )
+        )
+        self.session_controller = (
+            session_controller
+            if session_controller is not None
+            else SessionController(parent=self, session_factory=session_factory, data_dir=data_dir)
+        )
         self._selected_burr_set_id: int | None = None
         self.setWindowTitle("Groundscope")
         self.resize(1400, 900)
         self.setAcceptDrops(True)
         self._build_menus()
-        self._build_toolbar()
         self._build_central()
         self._build_statusbar()
+        self._build_shortcuts()
         self._connect_controller()
         self._refresh_sidebar()
         self.controller.emit_state_changed()
+        self._apply_launch_rule()
 
     def _build_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+
+        new_session_action = QAction("&New Session...", self)
+        new_session_action.triggered.connect(self._new_session)
+        file_menu.addAction(new_session_action)
+
+        import_shot_action = QAction("&Import Shot...", self)
+        import_shot_action.triggered.connect(self._import_shot)
+        file_menu.addAction(import_shot_action)
+
+        save_report_action = QAction("&Save Report...", self)
+        save_report_action.triggered.connect(self._save_report)
+        file_menu.addAction(save_report_action)
+
+        export_action = QAction("&Export...", self)
+        export_action.triggered.connect(self._export)
+        file_menu.addAction(export_action)
+
+        file_menu.addSeparator()
+
+        quit_action = QAction("&Quit", self)
+        quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        quit_action.triggered.connect(QApplication.instance().quit)
+        file_menu.addAction(quit_action)
+
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About Groundscope", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
 
-    def _build_toolbar(self) -> None:
-        toolbar = QToolBar("Main", self)
-        toolbar.setMovable(False)
-        self.open_action = QAction("Open Image", self)
-        self.open_action.triggered.connect(self._choose_image)
-        toolbar.addAction(self.open_action)
-
-        self.threshold_action = QAction("Threshold", self)
-        self.threshold_action.triggered.connect(self.controller.apply_threshold)
-        toolbar.addAction(self.threshold_action)
-
-        self.detect_action = QAction("Detect", self)
-        self.detect_action.triggered.connect(self.controller.detect_particles)
-        toolbar.addAction(self.detect_action)
-
-        self.save_report_action = QAction("Save Report", self)
-        self.save_report_action.triggered.connect(self._save_report)
-        toolbar.addAction(self.save_report_action)
-        toolbar.addAction(QAction("Settings", self))
-        self.addToolBar(toolbar)
-
     def _build_central(self) -> None:
         central = QWidget(self)
-        outer = QHBoxLayout(central)
+        layout = QVBoxLayout(central)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal, central)
+        self.mode_switch = ModeSwitch()
+        switch_row = QHBoxLayout()
+        switch_row.addWidget(self.mode_switch)
+        switch_row.addStretch()
+        layout.addLayout(switch_row)
 
-        self.sidebar = Sidebar()
-        splitter.addWidget(self.sidebar)
+        self.stack = QStackedWidget()
+        self.session_view = SessionView()
+        self.library_view = LibraryView()
+        self.stack.addWidget(self.session_view)  # index 0 == SESSION
+        self.stack.addWidget(self.library_view)  # index 1 == LIBRARY
+        layout.addWidget(self.stack, 1)
 
-        center_splitter = QSplitter(Qt.Orientation.Vertical, splitter)
-        top = QWidget()
-        top_layout = QVBoxLayout(top)
-        self.stepper = StepperBar()
-        self.stepper.setFixedHeight(48)
-        top_layout.addWidget(self.stepper)
-        self.step_panel = StepPanel()
-        self.step_panel.setFixedHeight(180)
-        top_layout.addWidget(self.step_panel)
-        self.image_viewer = ImageViewer()
-        top_layout.addWidget(self.image_viewer, 1)
-        center_splitter.addWidget(top)
+        self.mode_switch.mode_changed.connect(self.stack.setCurrentIndex)
 
-        self.histogram = HistogramPanel()
-        center_splitter.addWidget(self.histogram)
-        center_splitter.setSizes([660, 240])
-        splitter.addWidget(center_splitter)
-
-        right = QFrame()
-        right.setMinimumWidth(280)
-        right.setMaximumWidth(360)
-        right_layout = QVBoxLayout(right)
-        self.diameter_card = DiameterCard()
-        self.uniformity_card = UniformityCard()
-        self.particles_card = ParticlesCard()
-        self.quality_card = QualityCard()
-        self.metric_cards = [
-            self.diameter_card,
-            self.uniformity_card,
-            self.particles_card,
-            self.quality_card,
-        ]
-        for card in self.metric_cards:
-            right_layout.addWidget(card)
-        right_layout.addStretch()
-        splitter.addWidget(right)
-
-        splitter.setSizes([260, 880, 300])
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
-
-        outer.addWidget(splitter)
         self.setCentralWidget(central)
 
     def _build_statusbar(self) -> None:
         self.statusBar().showMessage("Ready")
 
+    def _build_shortcuts(self) -> None:
+        self._session_shortcut = QShortcut(QKeySequence("Ctrl+1"), self)
+        self._session_shortcut.activated.connect(lambda: self._set_mode(SESSION))
+        self._library_shortcut = QShortcut(QKeySequence("Ctrl+2"), self)
+        self._library_shortcut.activated.connect(lambda: self._set_mode(LIBRARY))
+
     def _connect_controller(self) -> None:
-        self.controller.state_changed.connect(self.stepper.update_from_state)
-        self.controller.state_changed.connect(self.step_panel.update_from_state)
-        self.controller.state_changed.connect(self.image_viewer.update_from_state)
+        library = self.library_view
+        self.controller.state_changed.connect(library.image_viewer.update_from_state)
         self.controller.state_changed.connect(self._update_metrics)
-        self.controller.state_changed.connect(self.histogram.update_from_state)
+        self.controller.state_changed.connect(library.histogram.update_from_state)
         self.controller.statistics_changed.connect(self._update_metrics)
-        self.controller.statistics_changed.connect(self.histogram.update_from_state)
+        self.controller.statistics_changed.connect(library.histogram.update_from_state)
         self.controller.status_changed.connect(self.statusBar().showMessage)
         self.controller.error_occurred.connect(self._show_error)
-        self.histogram.status_requested.connect(self.statusBar().showMessage)
-        self.histogram.error_requested.connect(self._show_error)
-        self.step_panel.image_selected.connect(self._load_image_path)
-        self.step_panel.mode_requested.connect(self.image_viewer.set_mode)
-        self.sidebar.new_analysis_requested.connect(self._choose_image)
-        self.sidebar.image_dropped.connect(self._load_image_path)
-        self.sidebar.new_grinder_requested.connect(self._new_grinder)
-        self.sidebar.new_burr_set_requested.connect(self._new_burr_set)
-        self.sidebar.new_run_requested.connect(self._save_report)
-        self.sidebar.burr_set_selected.connect(self._select_burr_set)
-        self.sidebar.run_selected.connect(self._select_run_parent)
-        self.sidebar.run_open_requested.connect(self._open_run)
-        self.sidebar.all_samples_requested.connect(self._show_all_samples)
-        self.sidebar.favorites_requested.connect(self._show_favorites)
-        self.sidebar.favorite_toggle_requested.connect(self._toggle_favorite)
-        self.sidebar.delete_requested.connect(self._delete_collection_item)
-        self.sidebar.rename_requested.connect(self._rename_requested)
-        self.sidebar.advanced_settings_changed.connect(self._apply_advanced_settings)
-        self.image_viewer.region_polygon_selected.connect(self.controller.set_region_polygon)
-        self.image_viewer.erase_requested.connect(self.controller.erase_in_circle)
-        self.image_viewer.reference_line_selected.connect(self._reference_line_selected)
+        library.histogram.status_requested.connect(self.statusBar().showMessage)
+        library.histogram.error_requested.connect(self._show_error)
+        library.sidebar.new_analysis_requested.connect(self._choose_image)
+        library.sidebar.image_dropped.connect(self._load_image_path)
+        library.sidebar.new_grinder_requested.connect(self._new_grinder)
+        library.sidebar.new_burr_set_requested.connect(self._new_burr_set)
+        library.sidebar.new_run_requested.connect(self._save_report)
+        library.sidebar.burr_set_selected.connect(self._select_burr_set)
+        library.sidebar.run_selected.connect(self._select_run_parent)
+        library.sidebar.run_open_requested.connect(self._open_run)
+        library.sidebar.all_samples_requested.connect(self._show_all_samples)
+        library.sidebar.favorites_requested.connect(self._show_favorites)
+        library.sidebar.favorite_toggle_requested.connect(self._toggle_favorite)
+        library.sidebar.delete_requested.connect(self._delete_collection_item)
+        library.sidebar.rename_requested.connect(self._rename_requested)
+        library.sidebar.advanced_settings_changed.connect(self._apply_advanced_settings)
+        library.image_viewer.region_polygon_selected.connect(self.controller.set_region_polygon)
+        library.image_viewer.erase_requested.connect(self.controller.erase_in_circle)
+        library.image_viewer.reference_line_selected.connect(self._reference_line_selected)
         self.controller.run_saved.connect(self._run_saved)
         self.controller.run_loaded.connect(self._run_loaded)
+
+    def _apply_launch_rule(self) -> None:
+        """Resume an in-progress session on startup, else land in Library (spec §1).
+
+        Cheap on an empty DB: one indexed lookup, no writes, no session created.
+        """
+        with session_scope(self.session_controller.session_factory) as session:
+            active = repository.active_session_any(session)
+            active_id = active.id if active is not None else None
+        if active_id is None:
+            self._set_mode(LIBRARY)
+            return
+        self.session_controller.resume_session(active_id)
+        self._set_mode(SESSION)
+
+    def _set_mode(self, index: int) -> None:
+        self.mode_switch.set_mode(index)
+        self.stack.setCurrentIndex(index)
 
     def dragEnterEvent(self, event) -> None:  # noqa: ANN001
         if first_image_path_from_mime(event.mimeData()) is not None:
@@ -178,8 +189,39 @@ class MainWindow(QMainWindow):
         if path is None:
             event.ignore()
             return
-        self._load_image_path(path)
+        self._route_image_path(path)
         event.acceptProposedAction()
+
+    def _route_image_path(self, path: str) -> None:
+        """Send an incoming image to the active mode's intake (drop target or Import Shot).
+
+        Library mode loads it straight into the analysis workspace, as before.
+        Session mode hands it to the session's shot queue; Phase 6 replaces this
+        with the full cockpit drop UX (grind-setting prompt, calibration gate).
+        """
+        if self.stack.currentIndex() == LIBRARY:
+            self._load_image_path(path)
+            return
+        try:
+            self.session_controller.submit_shot(path)
+        except RuntimeError as exc:
+            self._show_error(str(exc))
+
+    def _new_session(self) -> None:
+        self.statusBar().showMessage("New Session dialog is not available yet")
+
+    def _import_shot(self) -> None:
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            "Import Shot",
+            "",
+            "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)",
+        )
+        if path:
+            self._route_image_path(path)
+
+    def _export(self) -> None:
+        self.statusBar().showMessage("Export is not available yet")
 
     def _choose_image(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
@@ -205,7 +247,7 @@ class MainWindow(QMainWindow):
         )
 
     def _reference_line_selected(self, _start, _end) -> None:  # noqa: ANN001
-        self.image_viewer.set_mode(ViewerMode.IDLE)
+        self.library_view.image_viewer.set_mode(ViewerMode.IDLE)
         self.statusBar().showMessage("Reference line selected")
 
     def _update_metrics(self, state) -> None:  # noqa: ANN001
@@ -213,7 +255,7 @@ class MainWindow(QMainWindow):
             metrics = compute_distribution_metrics(state)
         except ValueError:
             metrics = None
-        for card in self.metric_cards:
+        for card in self.library_view.metric_cards:
             card.update_from_metrics(metrics)
 
     def _refresh_sidebar(self) -> None:
@@ -228,16 +270,16 @@ class MainWindow(QMainWindow):
                 grinder.burr_sets.sort(key=lambda burr_set: burr_set.created_at)
                 for burr_set in grinder.burr_sets:
                     burr_set.runs.sort(key=lambda run: run.captured_at, reverse=True)
-            self.sidebar.set_collections(grinders)
+            self.library_view.sidebar.set_collections(grinders)
 
     def _show_all_samples(self) -> None:
         with session_scope(self.controller.session_factory) as session:
-            self.sidebar.set_run_list("All Samples", repository.list_all_runs(session))
+            self.library_view.sidebar.set_run_list("All Samples", repository.list_all_runs(session))
         self.statusBar().showMessage("Showing all samples")
 
     def _show_favorites(self) -> None:
         with session_scope(self.controller.session_factory) as session:
-            self.sidebar.set_run_list("Favorites", repository.list_favorites(session))
+            self.library_view.sidebar.set_run_list("Favorites", repository.list_favorites(session))
         self.statusBar().showMessage("Showing favorites")
 
     def _new_grinder(self) -> None:
@@ -355,7 +397,7 @@ class MainWindow(QMainWindow):
         self._selected_burr_set_id = loaded.burr_set_id
         metrics = _metrics_from_loaded_run(loaded)
         if metrics is not None:
-            for card in self.metric_cards:
+            for card in self.library_view.metric_cards:
                 card.update_from_metrics(metrics)
 
     def _list_grinders(self) -> list[Grinder]:

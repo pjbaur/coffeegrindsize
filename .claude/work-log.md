@@ -2021,3 +2021,125 @@ Addressing `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-m
   addressed (3 Important, 5 of 9 Minor — the remaining 2 Minors explicitly deferred to the final
   whole-branch review per team-lead instruction). Gate green: 7/7 watch-folder tests x3 runs, no
   flakiness; full suite 148 passed; golden snapshot intact; ruff check + format clean.
+
+---
+
+[2026-07-22 12:08] - Phase 5: Navigation shell
+
+### Context
+- Plan step: `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 5 ("Navigation Shell"),
+  per the team-lead brief. The brief deliberately deviated from the plan text: the plan said to stub
+  *both* `SessionView` and `LibraryView`; the brief instead has `LibraryView` keep the current working
+  UI (reparented, not rebuilt) so the suite stays green through Phase 6/7, and only `SessionView` is
+  stubbed this phase.
+
+### Actions Taken
+- `groundscope/qt/widgets/mode_switch.py` (new): `ModeSwitch(QWidget)`, a two-button segmented
+  Session/Library control (`QButtonGroup`, exclusive). `mode_changed = Signal(int)` (0=Session,
+  1=Library); `set_mode(index)` updates the checked button without re-emitting (guards signal loops
+  when driven programmatically, e.g. by a keyboard shortcut). Styled via new `[modeSwitchButton="true"]`
+  / `[active="true"]` QSS selectors in `resources/styles/groundscope.qss`, following the
+  `stepperPill` dynamic-property + unpolish/polish convention already used by `widgets/stepper.py`.
+- `groundscope/qt/library_view.py` (new): `LibraryView(QWidget)` — the pre-redesign central layout
+  (`Sidebar`, `ImageViewer`, four metric cards, `HistogramPanel`) reparented verbatim out of the old
+  `MainWindow._build_central`. Owns widget construction/layout only; controller wiring stays on
+  `MainWindow` (unchanged in spirit, just addressed through `self.library_view.*`).
+- `groundscope/qt/session_view.py` (new): `SessionView(QWidget)` — placeholder label, no controller
+  wiring yet. Phase 6 builds the cockpit.
+- `groundscope/qt/main_window.py` (rewritten): `MainWindow` is now the two-mode shell.
+  - Deleted `_build_toolbar` and all its actions (including the dead "Settings" action) and the
+    `StepperBar`/`StepPanel` construction in `_build_central`.
+  - Central widget: `QVBoxLayout` of `ModeSwitch` (top-left, via a stretch-padded row) over a
+    `QStackedWidget` (`SessionView` index 0, `LibraryView` index 1).
+    `ModeSwitch.mode_changed` -> `stack.setCurrentIndex`; a new `_set_mode(index)` helper drives both
+    the switch (via `set_mode`, no re-emit) and the stack together for programmatic changes (shortcuts,
+    launch rule).
+  - Shortcuts: `QShortcut(QKeySequence("Ctrl+1"/"Ctrl+2"))` -> `_set_mode(SESSION/LIBRARY)`.
+  - `MainWindow` now owns both `self.controller` (`QtAnalysisController`, as before) and
+    `self.session_controller` (`SessionController`, new). Constructor gained explicit keyword-only
+    `session_factory`/`data_dir` params (previously folded into `**controller_options`) so both
+    controllers can share the same injected in-memory DB; the existing
+    `MainWindow(session_factory=...)` call contract is preserved (confirmed against
+    `tests/qt/test_sidebar.py`, unchanged call sites).
+  - Menu bar: File (New Session… — placeholder/no-op status message, Phase 6 builds
+    `NewSessionDialog`; Import Shot… — file dialog routed by current mode; Save Report… — existing
+    `_save_report` flow, unchanged; Export… — placeholder/no-op, no existing export code to wire;
+    Quit — `QKeySequence.StandardKey.Quit`), Help (About, unchanged text incl. the Gagné
+    attribution).
+  - Drag-drop (`dragEnterEvent`/`dropEvent`) and the new Import Shot action both go through a shared
+    `_route_image_path`: Library mode -> `_load_image_path` (unchanged); Session mode ->
+    `session_controller.submit_shot`, with `RuntimeError` (no active session) caught and shown via
+    the status bar rather than raised.
+  - Launch rule: `_apply_launch_rule` queries `repository.active_session_any` once via
+    `session_controller.session_factory`; if found, `resume_session(id)` + Session mode, else Library
+    mode. One indexed read, no writes on an empty DB.
+- `resources/styles/groundscope.qss`: added the `modeSwitchButton` selectors (segmented look, rounded
+  outer corners only, active segment gets the accent fill).
+- Test edits (both logged in `.claude/test-change-log.md`, "requirement changed" per spec §1):
+  - `tests/qt/test_phase_d.py::test_main_window_load_image_updates_viewer`: removed
+    `assert window.stepper.active_index == 1` (no stepper left on `MainWindow`); migrated
+    `window.image_viewer.has_image` -> `window.library_view.image_viewer.has_image`.
+  - `tests/qt/test_sidebar.py`: `window.sidebar` -> `window.library_view.sidebar`,
+    `window.image_viewer` -> `window.library_view.image_viewer`, `window.diameter_card` ->
+    `window.library_view.diameter_card`, across `test_sidebar_tree_populates_from_repository` and
+    `test_main_window_open_run_loads_image`. `window.controller`/`window._open_run`/
+    `window._load_image_path`/`window._save_report` untouched (per brief, no delegating shims added
+    to `MainWindow` for widgets that moved — the tests reach them via `library_view` instead).
+- New tests added to `tests/qt/test_smoke.py` (pure additions, not logged per CLAUDE.md's rule —
+  only modifications/deletions/weakenings require a test-change-log entry):
+  `test_no_toolbar_exists`, `test_mode_switch_toggles_stacked_index`,
+  `test_cmd_1_and_cmd_2_switch_modes`, `test_launch_rule_starts_in_session_mode_with_active_session`,
+  `test_launch_rule_starts_in_library_mode_with_empty_db`.
+
+### Decisions
+- **File layout**: `session_view.py` and `library_view.py` sit flat under `groundscope/qt/` (not a
+  new `views/` subpackage), matching the plan's own Phase 6/7 file listings
+  (`groundscope/qt/session_view.py`, `groundscope/qt/library_view.py`) and the existing flat
+  convention (`main_window.py`, `controller.py`, `session_controller.py` are all flat).
+  `mode_switch.py` went into `widgets/`, alongside `stepper.py`/`step_panel.py`.
+- **Split of responsibility between `LibraryView` and `MainWindow`**: `LibraryView` is a dumb
+  container (construction + layout only); all signal wiring and action methods
+  (`_load_image_path`, `_save_report`, `_choose_image`, `_open_run`, …) stayed on `MainWindow`,
+  reaching the reparented widgets via `self.library_view.*`. Chosen over giving `LibraryView` its own
+  signals/wiring because the brief explicitly said "reparenting, not rebuilding" and warned against
+  delegating shims; keeping the wiring in one place (as it was pre-Phase-5) minimizes the diff and
+  keeps `MainWindow`'s existing action methods byte-for-byte unchanged.
+- **`QShortcut` test needed `qtbot.waitActive(window)` as a context manager around `show()` +
+  `activateWindow()`**, not just `waitExposed` — under `QT_QPA_PLATFORM=offscreen`,
+  `Qt.ShortcutContext.WindowShortcut` (the default) only fires once the window is genuinely marked
+  active, which `waitExposed` alone does not guarantee. Verified by reproducing the failure with a
+  bare `QTest.keyClick` script before landing the fix.
+- **`New Session…`/`Export…` menu actions are no-op status-bar placeholders** this phase, per the
+  brief's explicit "wire what exists, do not invent UI" — `NewSessionDialog` doesn't exist until
+  Phase 6, and no export code exists anywhere in the codebase to wire up.
+- **Session-mode drop/Import-Shot routes to `submit_shot` with a caught `RuntimeError`** (no active
+  session) shown via the status bar, matching the existing `_show_error` pattern, rather than letting
+  it raise — Phase 6 replaces this with the real cockpit drop UX (grind-setting prompt, calibration
+  gate) per spec §2.
+
+### Issues / Blockers
+- None. `ruff check .` clean; `ruff format --check` clean on every touched file (one pre-existing
+  formatting nit in `tests/qt/test_smoke.py` — missing blank line after the module docstring, present
+  before this phase's edits — fixed in passing since the file was already being touched).
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 6 (Session Cockpit): build `SessionView` for real — header, PSD + trend charts, shot rail,
+  calibration sheet, inspect drawer, grind-setting prompt — and wire it to the
+  `SessionController` this phase left connected to `MainWindow` but unused by any view.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 5: complete.
+  - `[x]` 5.1 `ModeSwitch` — done.
+  - `[x]` 5.2 `MainWindow` two-mode shell, toolbar/stepper/step-panel removal, shortcuts — done.
+  - `[x]` 5.3 Menu bar (File: New Session/Import Shot/Save Report/Export/Quit; Help: About) — done,
+    with the brief's explicit placeholder allowance for New Session/Export.
+  - `[x]` 5.4 Launch rule (`active_session_any` -> resume + Session mode, else Library) — done.
+  - `[x]` 5.5 Tests: `test_smoke.py` extended (5 new tests); `test_phase_d.py` and `test_sidebar.py`
+    updated and logged in `.claude/test-change-log.md`.
+  - Gate: `pytest tests/qt/ -v` → 46 passed; full suite → 153 passed (148 baseline + 5 new smoke
+    tests, 0 net test-count change from the stepper-assertion removal since the host test survived);
+    golden snapshot (`tests/test_snapshot.py`) unchanged/passing; `ruff check .` clean; `ruff format
+    --check` clean; `python -c "from groundscope.qt.app import main"` imports cleanly.

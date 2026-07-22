@@ -69,8 +69,7 @@ def test_main_window_load_image_updates_viewer(qtbot, tmp_path):
     with qtbot.waitSignal(window.controller.state_changed):
         window._load_image_path(str(image_path))
 
-    assert window.image_viewer.has_image
-    assert window.stepper.active_index == 1
+    assert window.library_view.image_viewer.has_image
 
 
 def test_first_image_path_from_mime(tmp_path):

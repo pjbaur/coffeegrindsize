@@ -190,3 +190,103 @@
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 12:08] - Test Change: MainWindow-hosted stepper assertion removed
+
+### Original Behavior
+- `tests/qt/test_phase_d.py::test_main_window_load_image_updates_viewer` asserted both
+  `window.image_viewer.has_image` and `window.stepper.active_index == 1` after loading an image
+  through `MainWindow._load_image_path`.
+- It was not failing before this change; the removal is required by Phase 5's design, not a bug fix.
+
+### Change Made
+- Removed the line `assert window.stepper.active_index == 1`.
+- Migrated (did not delete) the still-valid assertion: `window.image_viewer.has_image` became
+  `window.library_view.image_viewer.has_image`, since Phase 5 reparents the image viewer under the
+  new `LibraryView` (`groundscope/qt/library_view.py`).
+- File: `tests/qt/test_phase_d.py`.
+
+### Justification
+- Requirement changed: spec §1 (`docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`)
+  explicitly removes `StepperBar` from the window ("The pipeline runs automatically; the one-time
+  manual part is handled by the calibration sheet"). `MainWindow` no longer constructs or owns a
+  `stepper` attribute, so the assertion has no target left to check — this is not a weakened
+  expectation, the thing being asserted no longer exists as a MainWindow-level affordance.
+- The standalone `StepperBar` unit tests in the same file (`test_stepper_reflects_state_progress`,
+  ~lines 46-60) are untouched: `StepperBar` itself is unchanged and still directly testable: only its
+  use by `MainWindow` was removed.
+
+### Risk Assessment
+- Could this hide a real bug? No. `StepperBar` progress logic is still fully covered by
+  `test_stepper_reflects_state_progress`, which exercises the same class directly.
+- Newly untested: nothing that still exists. The removed assertion checked a wire (`MainWindow` ->
+  `StepperBar.update_from_state`) that Phase 5 deliberately deleted along with the widget's
+  construction in `MainWindow._build_central`.
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py` — `_build_central` no longer constructs `StepperBar`/`StepPanel`;
+  central widget is now `ModeSwitch` over a `QStackedWidget` of `SessionView`/`LibraryView`.
+- `groundscope/qt/library_view.py` (new) — hosts the reparented `ImageViewer`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None. `StepperBar`/`StepPanel` files stay on disk until Phase 8; their standalone tests are
+  unaffected.
+
+---
+
+[2026-07-22 12:08] - Test Change: test_sidebar.py access paths updated to `window.library_view.*`
+
+### Original Behavior
+- `tests/qt/test_sidebar.py` drove `MainWindow`'s Library widgets directly off the window:
+  `window.sidebar.model`, `window.image_viewer.has_image`, `window.diameter_card.value_label.text()`.
+- None of these were failing before this change; the paths changed because the widgets moved, not
+  because the assertions were wrong.
+
+### Change Made
+- `test_sidebar_tree_populates_from_repository`: `window.sidebar.model` ->
+  `window.library_view.sidebar.model`.
+- `test_main_window_open_run_loads_image`: `window.image_viewer.has_image` ->
+  `window.library_view.image_viewer.has_image`; `window.diameter_card.value_label.text()` ->
+  `window.library_view.diameter_card.value_label.text()`.
+- Every assertion's meaning and expected value is unchanged — only the attribute path through which
+  the widget is reached changed.
+- `window.controller`, `window._open_run`, `window._load_image_path`, `window._save_report` are
+  unchanged: those stay on `MainWindow` per the Phase 5 brief (only widget construction/layout moved
+  to `LibraryView`; controller wiring and action methods stayed on the shell).
+- File: `tests/qt/test_sidebar.py`.
+
+### Justification
+- Requirement changed: Phase 5 reparents the pre-redesign central layout (`Sidebar`, `ImageViewer`,
+  metric cards, `HistogramPanel`) into a new `LibraryView` widget (`groundscope/qt/library_view.py`)
+  so the two-mode Session/Library shell can host it inside a `QStackedWidget`. `MainWindow` itself no
+  longer constructs these widgets as direct attributes.
+- Per the Phase 5 brief's explicit instruction: update the test's access path rather than adding
+  delegating shims (e.g. a `MainWindow.sidebar` property forwarding to `library_view.sidebar`) that
+  would exist only to keep the old test paths working.
+
+### Risk Assessment
+- Could this hide a real bug? No — this is a pure rename/re-path of the attribute access chain; the
+  underlying widget instances, their construction, and their signal wiring
+  (`MainWindow._connect_controller`) are unchanged, just addressed through `library_view` instead of
+  directly.
+- Newly untested: nothing. Coverage is identical; the same widgets, same signals, same assertions.
+
+### Linked Code Changes
+- `groundscope/qt/library_view.py` (new) — `LibraryView(QWidget)` owns `sidebar`, `image_viewer`,
+  `histogram`, and the four metric cards (`diameter_card`, `uniformity_card`, `particles_card`,
+  `quality_card`), reparented verbatim from the old `MainWindow._build_central`.
+- `groundscope/qt/main_window.py` — `_connect_controller`, `_update_metrics`, `_refresh_sidebar`,
+  `_show_all_samples`, `_show_favorites`, `_run_loaded`, and `_reference_line_selected` now reach
+  these widgets through `self.library_view.*` instead of `self.*`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- Phase 7 restructures `LibraryView` into the tree+detail browser (spec §3); `test_sidebar.py` will
+  need another pass then per the plan's own Phase 7 task list.

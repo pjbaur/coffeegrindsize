@@ -151,7 +151,13 @@ class AnalysisWorker(QRunnable):
         self._image_path = image_path
         self._params = params
 
-    def run(self) -> None:  # pragma: no cover - exercised via SessionController
+    def run(self) -> None:
+        # One-terminal-signal-per-run guarantee (module docstring's signal-accounting invariant):
+        # `emitted` is set the instant either branch below fires, and the `finally` falls back to
+        # a generic `failed` if it is still False — the only way that happens is a BaseException
+        # that is not an Exception (e.g. something exotic) escaping the try/except entirely,
+        # which would otherwise emit nothing and wedge `_busy=True` against an idle pool forever.
+        emitted = False
         try:
             ctrl = AnalysisController()  # fresh per shot — no shared state
             ctrl.load_image(self._image_path)
@@ -160,10 +166,16 @@ class AnalysisWorker(QRunnable):
             ctrl.detect_particles()
             if not ctrl.state.nclusters:
                 self.signals.failed.emit("No particles detected")
+                emitted = True
                 return
             self.signals.finished.emit(ctrl.state)
+            emitted = True
         except Exception as exc:  # ControllerError, OSError, PIL errors, ...
             self.signals.failed.emit(str(exc))
+            emitted = True
+        finally:
+            if not emitted:
+                self.signals.failed.emit("Worker failed unexpectedly")
 
 
 class SessionController(QObject):

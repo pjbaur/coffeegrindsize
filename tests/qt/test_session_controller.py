@@ -16,11 +16,13 @@ pytest.importorskip("pytestqt")
 from PySide6.QtCore import QThread, QThreadPool
 from PySide6.QtWidgets import QApplication
 
+from groundscope.core.controller import AnalysisController
+from groundscope.core.state import AnalysisParams
 from groundscope.data import repository, storage
 from groundscope.data.db import session_scope
 from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.run_lifecycle import load_run
-from groundscope.qt.session_controller import SessionController
+from groundscope.qt.session_controller import AnalysisWorker, SessionController
 
 # Params that make the two-circle synthetic image detect exactly 2 clusters fast
 # (mirrors tests/core/test_controller.py::test_full_pipeline_two_circles).
@@ -162,6 +164,58 @@ def test_no_particles_reports_failure(qtbot, controller, burr_set_id, tmp_path, 
         controller.submit_shot(str(white))
     assert blocker.args[0] == str(white)
     assert controller._busy is False
+
+
+def test_worker_run_guarantees_one_terminal_signal_even_for_an_exotic_base_exception(good_image):
+    """8b.2: ``AnalysisWorker.run()`` catches ``Exception``, not ``BaseException``. Without its
+    ``finally`` fallback, something exotic escaping ``detect_particles`` (not a plain ``Exception``)
+    would emit neither ``finished`` nor ``failed`` — which, through ``SessionController``, means
+    ``_busy`` never clears and every subsequently queued shot hangs forever.
+
+    Exercised as a direct, synchronous call to ``run()`` rather than through a real
+    ``QThreadPool``: letting a ``BaseException`` actually cross the C++/Python boundary of a
+    ``QRunnable`` running on a worker thread is undefined behaviour in PySide6 (observed to abort
+    the process outright), which would make this test itself unsafe to run. Calling ``run()``
+    directly keeps the exception inside ordinary Python control flow, exactly where the
+    ``finally`` guarantee lives.
+    """
+
+    class _ExoticFailure(BaseException):
+        """Deliberately not an ``Exception`` subclass — the case the existing `except Exception`
+        clause cannot catch."""
+
+    def _raise(self):  # noqa: ANN001 - matches the bound-method signature it replaces
+        raise _ExoticFailure("something exotic")
+
+    original_detect_particles = AnalysisController.detect_particles
+    AnalysisController.detect_particles = _raise
+    try:
+        worker = AnalysisWorker(good_image, AnalysisParams())
+        finished: list[object] = []
+        failed: list[str] = []
+        worker.signals.finished.connect(finished.append)
+        worker.signals.failed.connect(failed.append)
+
+        with pytest.raises(_ExoticFailure):
+            worker.run()
+
+        assert failed == ["Worker failed unexpectedly"]
+        assert finished == []
+    finally:
+        AnalysisController.detect_particles = original_detect_particles
+
+    # Not wedged: a fresh worker (what the controller would dispatch next) still gets exactly one
+    # terminal signal of its own — the exotic failure above left no shared state (module
+    # docstring: each worker owns a fresh AnalysisController) that could carry over and break the
+    # next shot. Either outcome is a legitimate detection result; the point is there is exactly
+    # one, matching the normal (non-exotic) success/failure paths pinned elsewhere in this file.
+    next_worker = AnalysisWorker(good_image, AnalysisParams())
+    finished = []
+    failed = []
+    next_worker.signals.finished.connect(finished.append)
+    next_worker.signals.failed.connect(failed.append)
+    next_worker.run()
+    assert len(finished) + len(failed) == 1
 
 
 def test_queueing_second_shot_emits_shot_queued(

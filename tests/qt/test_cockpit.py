@@ -918,6 +918,25 @@ def test_switching_sessions_drops_the_overlay_cache_but_excluding_a_run_does_not
     assert view._overlay_states == {}
 
 
+def test_switching_to_a_different_session_closes_the_open_drawer(view, controller, burr_set_id):
+    """N2 (final whole-branch review): ``_on_session_changed`` used to close the drawer only when
+    the session became ``None`` — an A -> B switch (a fresh ``start_session``/``resume_session``
+    for a *different*, still non-None session) cleared the overlay cache and rebuilt the charts
+    but left the drawer open, still showing session A's run over session B's freshly-rebuilt
+    charts. The fix reuses the same session-identity comparison (``switched``) the rebuild_rail
+    decision already makes, rather than special-casing ``None``.
+    """
+    session = controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, session.id)
+    _repopulate(view)
+    view.rail.chip_clicked.emit(run_id)
+    assert view.drawer.isVisible()
+
+    controller.start_session(burr_set_id)  # a genuinely different session: new row, new id
+
+    assert not view.drawer.isVisible()
+
+
 def test_excluding_a_run_greys_the_chip_and_drops_it_from_both_charts(view, controller, burr_set_id):
     controller.start_session(burr_set_id)
     session_id = controller.active_session.id

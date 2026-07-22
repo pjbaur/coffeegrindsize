@@ -719,6 +719,50 @@ def test_erasing_in_the_library_drawer_persists_the_edit_and_badges_the_run(
     assert not library.run_pane.edited_badge.isHidden()
 
 
+def test_a_different_runs_shot_analyzed_evicts_and_disables_the_open_drawers_tools(
+    qtbot, window, session_factory, tmp_path, synthetic_two_circles_image, data_dir
+):
+    """N1 (final whole-branch review): Library's single-slot overlay cache must evict
+    symmetrically with SessionView's LRU (``SessionView._on_shot_analyzed``'s eviction loop).
+
+    Reachable in normal use: a watch folder keeps feeding the cockpit while the user has the
+    Library inspect drawer open on an unrelated run. Before this fix, a cockpit shot finishing
+    for a different run overwrote the one overlay slot and revisited only the *new* run_id — the
+    open drawer, still showing the outgoing run, never got told its state was gone, so its
+    erase/region buttons stayed visually enabled with nothing left for them to act on (the next
+    gesture would only be caught by the ``_edit_target`` backstop, not by the buttons looking
+    disabled up front).
+    """
+    image = tmp_path / "shot.png"
+    synthetic_two_circles_image.save(image)
+    with session_scope(session_factory) as db:
+        grinder = repository.create_grinder(db, "Niche Zero")
+        burr_set = repository.create_burr_set(db, grinder.id, "Mazzer 63mm")
+        session = repository.create_session(
+            db,
+            burr_set.id,
+            pixel_scale=_CALIBRATION_PIXEL_SCALE,
+            threshold=_CALIBRATION_THRESHOLD,
+            params_json=dict(_CALIBRATION_PARAMS),
+        )
+        run_id = _run(db, burr_set.id, session.id, image_path=str(image))
+
+    library = window.library_view
+    library.sidebar.run_selected.emit(run_id)
+    library.run_pane.inspect_button.click()
+    with qtbot.waitSignal(window.session_controller.run_changed, timeout=15000):
+        library.drawer.reanalyze_button.click()
+    assert library.drawer.erase_button.isEnabled()  # real cached geometry, tools live
+
+    # A cockpit shot for a DIFFERENT run completes while this drawer is still open on run_id.
+    window.session_controller.shot_analyzed.emit(run_id + 1, object())
+
+    assert library.drawer.current_run_id == run_id  # drawer is still open on the same run
+    assert not library.drawer.erase_button.isEnabled()
+    assert not library.drawer.region_button.isEnabled()
+    assert "Re-analyze" in library.drawer.tools_hint_label.text()
+
+
 def test_erase_without_cached_geometry_reports_instead_of_silently_doing_nothing(window, seeded):
     library = window.library_view
     library.open_inspect(seeded["hit_run_id"])

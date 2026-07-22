@@ -377,8 +377,21 @@ class LibraryView(QWidget):
             self.drawer.set_detection_tools_enabled(False, hint=NO_OVERLAY_HINT)
 
     def _on_shot_analyzed(self, run_id: int, state: Any) -> None:
-        self._overlay_state = (int(run_id), state)
-        self._revisit_detection_tools(int(run_id))
+        """Cache the fresh state, evicting whatever run held the single slot before it.
+
+        Same rule ``SessionView._on_shot_analyzed`` applies to its LRU (module docstring there):
+        every run that stops holding cached state must be revisited, not just the one that
+        starts holding it — otherwise a drawer left open on the evicted run keeps its tools
+        visually enabled after they have nothing left to act on. Library only ever holds one
+        slot (it inspects one stored run at a time, never a stream of shots), so eviction is
+        just "a different run_id arrived."
+        """
+        run_id = int(run_id)
+        previous_run_id = self._overlay_state[0] if self._overlay_state is not None else None
+        self._overlay_state = (run_id, state)
+        if previous_run_id is not None and previous_run_id != run_id:
+            self._revisit_detection_tools(previous_run_id)  # this run's state just stopped existing
+        self._revisit_detection_tools(run_id)
 
     def _on_run_changed(self, run_id: int) -> None:
         self._render_selection()

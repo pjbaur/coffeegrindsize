@@ -408,6 +408,11 @@ class SessionView(QWidget):
         self._update_footer()
         if session is None:
             self.grind_prompt.hide()
+        if switched:
+            # An open drawer shows one run's detection state; a different session (or no session)
+            # invalidates it just as thoroughly as the overlay-cache clear a few lines up does —
+            # leaving it open would keep showing a run from a session that is no longer active,
+            # over charts that just got rebuilt out from under it.
             self.drawer.close()
         self.refresh(rebuild_rail=switched)  # the only destructive rebuild — see refresh()
 

@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session, sessionmaker
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 
-from PySide6.QtCore import QThreadPool
+from PySide6.QtCore import QThread, QThreadPool
+from PySide6.QtWidgets import QApplication
 
 from groundscope.data import repository
 from groundscope.data.db import session_scope
@@ -38,6 +39,14 @@ def burr_set_id(session_factory: sessionmaker[Session]) -> int:
     with session_scope(session_factory) as session:
         grinder = repository.create_grinder(session, "Niche Zero")
         burr_set = repository.create_burr_set(session, grinder.id, "Mazzer 63mm")
+        return burr_set.id
+
+
+@pytest.fixture()
+def second_burr_set_id(session_factory: sessionmaker[Session]) -> int:
+    with session_scope(session_factory) as session:
+        grinder = repository.create_grinder(session, "Comandante C40")
+        burr_set = repository.create_burr_set(session, grinder.id, "Red Clix")
         return burr_set.id
 
 
@@ -201,6 +210,145 @@ def test_reanalyze_run_updates_metrics(qtbot, controller, burr_set_id, good_imag
     assert reloaded.params_json == dict(_CALIBRATION_PARAMS)
     assert reloaded.n_particles == 2
     assert reloaded.psd_json is not None
+
+
+def test_reanalyze_run_ignores_calibration_overrides(qtbot, controller, burr_set_id, good_image, session_factory):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        controller.submit_shot(good_image)
+    saved = blocker.args[0]
+
+    # A per-run override must not clobber the session's calibration. Applying
+    # pixel_scale=1.0 would inflate d50 ~10x; threshold=5.0 would find 0 particles.
+    override = {**_CALIBRATION_PARAMS, "pixel_scale": 1.0, "threshold": 5.0}
+    with qtbot.waitSignal(controller.session_changed, timeout=10000):
+        controller.reanalyze_run(saved.id, params_json=override)
+
+    reloaded = load_run(session_factory, saved.id)
+    assert reloaded.n_particles == 2
+    assert reloaded.d50_um == pytest.approx(saved.d50_um)
+
+
+def test_shot_started_fires_and_grind_setting_is_persisted(qtbot, controller, burr_set_id, good_image, session_factory):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.set_grind_setting("4.5")
+
+    started: list[str] = []
+    controller.shot_started.connect(started.append)
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        controller.submit_shot(good_image)
+
+    assert started == [good_image]
+    assert blocker.args[0].grind_setting == "4.5"
+    assert load_run(session_factory, blocker.args[0].id).grind_setting == "4.5"
+
+
+def test_grind_setting_is_captured_at_dispatch(qtbot, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.set_grind_setting("dispatch-time")
+
+    controller.submit_shot(good_image)
+    # Changing the pending setting after dispatch must not affect the in-flight shot.
+    controller.set_grind_setting("changed-later")
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        pass
+    assert blocker.args[0].grind_setting == "dispatch-time"
+
+
+def test_shot_is_saved_under_its_dispatch_session_not_the_current_one(
+    qtbot, controller, burr_set_id, second_burr_set_id, good_image, session_factory
+):
+    """Switching sessions mid-flight must not re-attribute the in-flight shot."""
+    session_a = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.submit_shot(good_image)
+
+    # Switch to a different session (and burr set) while the shot is still running.
+    # The queued slot cannot run until the event loop spins below, so this is
+    # deterministic rather than timing-dependent.
+    session_b = controller.start_session(second_burr_set_id)
+    assert session_b.id != session_a.id
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        pass
+
+    saved = blocker.args[0]
+    assert saved.session_id == session_a.id
+    assert saved.burr_set_id == burr_set_id
+
+    with session_scope(session_factory) as session_db:
+        assert len(repository.session_runs(session_db, session_a.id)) == 1
+        assert repository.session_runs(session_db, session_b.id) == []
+
+
+def test_end_session_clears_queue_and_inflight_shot_keeps_its_session(
+    qtbot, controller, burr_set_id, good_image, second_good_image, session_factory
+):
+    session = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.submit_shot(good_image)  # in flight
+    controller.submit_shot(second_good_image)  # queued
+    assert controller._queue == [second_good_image]
+
+    controller.end_session()
+    # Queued shots are dropped rather than dispatched with _params=None.
+    assert controller._queue == []
+
+    # The in-flight shot still completes, attributed to its dispatch-time session.
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        pass
+    assert blocker.args[0].session_id == session.id
+    assert controller._busy is False
+
+    with session_scope(session_factory) as session_db:
+        runs = repository.session_runs(session_db, session.id)
+    assert len(runs) == 1  # the queued shot never ran
+
+
+def test_db_write_runs_on_the_main_thread(qtbot, controller, burr_set_id, good_image, monkeypatch):
+    """Pin the load-bearing invariant: save_current_run must not run on a worker thread.
+
+    Asserted at the DB call itself rather than inside a ``shot_finished`` slot: if
+    ``_on_shot_finished`` ever ran on the pool thread, re-emitting ``shot_finished``
+    would be queued back to the main thread and a slot-side check would pass anyway.
+    """
+    from groundscope.qt import session_controller as sc
+
+    real_save = sc.save_current_run
+    recorded: dict[str, object] = {}
+
+    def recording_save(*args, **kwargs):
+        recorded["thread"] = QThread.currentThread()
+        return real_save(*args, **kwargs)
+
+    monkeypatch.setattr(sc, "save_current_run", recording_save)
+
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000):
+        controller.submit_shot(good_image)
+
+    assert recorded["thread"] is QApplication.instance().thread()
+
+
+def test_failed_shot_is_not_marked_processed(qtbot, controller, burr_set_id, garbage_image, good_image):
+    """_processed is the Phase 4 watch-folder dedup set; a failure must stay retryable."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    with qtbot.waitSignal(controller.shot_failed, timeout=10000):
+        controller.submit_shot(garbage_image)
+    assert garbage_image not in controller._processed
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000):
+        controller.submit_shot(good_image)
+    assert good_image in controller._processed
 
 
 def test_resume_session_restores_calibration(qtbot, controller, burr_set_id, good_image, session_factory):

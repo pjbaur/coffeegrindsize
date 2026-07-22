@@ -21,6 +21,13 @@ Threading contract (the load-bearing part of this module):
 Queue-draining invariant: every terminal path (``_on_shot_finished`` /
 ``_on_shot_failed``) sets ``_busy = False`` and starts the next queued shot. A
 failed shot never blocks the queue.
+
+Capture-at-dispatch invariant: ``_start_next`` captures *everything* the save
+needs — path, grind setting, session id, burr set id — into the slot closure at
+dispatch time. The active session can be swapped (``start_session`` /
+``resume_session``) or ended while a shot is in flight, so reading
+``self._active`` at save time would silently attribute the shot to the wrong
+session and burr set.
 """
 
 from __future__ import annotations
@@ -193,6 +200,10 @@ class SessionController(QObject):
         self._active = None
         self._pixel_scale = None
         self._params = None
+        # Drop anything still queued; those shots belong to the session just ended
+        # and there is no calibration left to dispatch them with. A shot already in
+        # flight still completes and is saved under its dispatch-time session.
+        self._queue.clear()
         self.session_changed.emit(None)
 
     def recalibrate(self, pixel_scale: float, threshold: float, params_json: dict | None) -> None:
@@ -225,7 +236,6 @@ class SessionController(QObject):
             self.needs_calibration.emit(path)
             return
         self._queue.append(path)
-        self._processed.add(path)
         if self._busy:
             self.shot_queued.emit(path)
         else:
@@ -269,36 +279,56 @@ class SessionController(QObject):
     def _start_next(self) -> None:
         if not self._queue:
             return
+        if self._active is None or self._params is None:
+            # The session ended (or was never calibrated) after these paths were
+            # queued. Drop them rather than dispatching with no params.
+            self._queue.clear()
+            return
         path = self._queue.pop(0)  # FIFO
         self._busy = True
-        grind_setting = self._pending_setting  # captured NOW for this shot
+        # Everything the save needs is captured NOW, at dispatch: the active
+        # session can be swapped or ended while this shot is still in flight, so
+        # reading self._active at save time would attribute it to the wrong one.
+        grind_setting = self._pending_setting
+        session_id = self._active.id
+        burr_set_id = self._active.burr_set_id
         self.shot_started.emit(path)
 
         worker = AnalysisWorker(path, self._params)
         worker.setAutoDelete(False)  # we manage its lifetime via _active_worker
         worker.signals.finished.connect(
-            lambda state, p=path, g=grind_setting: self._on_shot_finished(state, path=p, grind_setting=g)
+            lambda state, p=path, g=grind_setting, s=session_id, b=burr_set_id: self._on_shot_finished(
+                state, path=p, grind_setting=g, session_id=s, burr_set_id=b
+            )
         )
         worker.signals.failed.connect(lambda error, p=path: self._on_shot_failed(error, path=p))
         self._active_worker = worker
         self._thread_pool.start(worker)
 
-    def _on_shot_finished(self, state: Any, *, path: str, grind_setting: str | None) -> None:
+    def _on_shot_finished(
+        self,
+        state: Any,
+        *,
+        path: str,
+        grind_setting: str | None,
+        session_id: int,
+        burr_set_id: int,
+    ) -> None:
         # MAIN THREAD (queued cross-thread delivery — see module docstring).
+        # session_id/burr_set_id come from the dispatch closure, not self._active.
         try:
-            if self._active is None:
-                raise RuntimeError("Session ended before shot completed")
             saved: SavedRun = save_current_run(
                 self.session_factory,
                 state,
                 path,
-                self._active.burr_set_id,
-                session_id=self._active.id,
+                burr_set_id,
+                session_id=session_id,
                 grind_setting=grind_setting,
             )
         except Exception as exc:  # DB/storage/IO failure must still drain the queue
             self.shot_failed.emit(path, str(exc))
         else:
+            self._processed.add(path)  # only a completed shot counts as processed
             self.shot_finished.emit(saved)
         finally:
             self._finish_shot()
@@ -332,8 +362,10 @@ class SessionController(QObject):
     def _merge_params(self, params_json: dict | None) -> AnalysisParams:
         base = self._params if self._params is not None else AnalysisParams()
         merged = replace(base)  # copy — never mutate the session's params in place
+        # Same whitelist as _params_from_session: a per-run override tunes detection
+        # but must never clobber the session's calibration (pixel_scale/threshold).
         for key, value in (params_json or {}).items():
-            if hasattr(merged, key):
+            if key in _SESSION_PARAM_KEYS:
                 setattr(merged, key, value)
         return merged
 

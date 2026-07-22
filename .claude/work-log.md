@@ -1728,3 +1728,75 @@ add the session orchestrator. Plan step 3.1–3.3 in
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3 (3.1 worker, 3.2 SessionController,
   3.3 tests): complete.
+
+[2026-07-22 01:00] - Phase 3: Review Fixes (session capture + queue guard)
+
+### Context
+Phase 3 code review returned "Needs fixes" (no Critical; 3 Important, 2 Minor). Review at
+`scratchpad/task-3-review.md`. Applying fixes on `feature/session-cockpit`.
+
+### Actions Taken
+- `groundscope/qt/session_controller.py`:
+  - **IMPORTANT 1 (silent data corruption):** `_start_next` now captures `session_id` and
+    `burr_set_id` into the dispatch closure alongside `path`/`grind_setting`;
+    `_on_shot_finished` takes them as kwargs instead of reading live `self._active`. Switching
+    sessions mid-flight no longer writes a shot under the wrong session/burr set. Removed the
+    now-unnecessary `_active is None` guard — an in-flight shot is saved under its dispatch
+    session, which preserves data instead of dropping it.
+  - **IMPORTANT 2:** `end_session()` clears `_queue`; `_start_next` early-returns (and clears)
+    when `_active is None or _params is None`, so queued shots can never dispatch with
+    `_params=None` and surface a `NoneType` AttributeError to the user.
+  - **MINOR 4:** `_processed.add(path)` moved from enqueue to the success path, so a failed shot
+    stays retryable for Phase 4 watch-folder dedup.
+  - **MINOR 5:** `_merge_params` now filters through `_SESSION_PARAM_KEYS` (same whitelist as
+    `_params_from_session`), so a `reanalyze_run` payload cannot override session calibration.
+  - Documented the capture-at-dispatch invariant in the module docstring.
+- `tests/qt/test_session_controller.py` — 7 new tests (9 → 16):
+  `test_shot_is_saved_under_its_dispatch_session_not_the_current_one` (IMPORTANT 1 regression),
+  `test_end_session_clears_queue_and_inflight_shot_keeps_its_session` (IMPORTANT 2),
+  `test_db_write_runs_on_the_main_thread` (IMPORTANT 3),
+  `test_failed_shot_is_not_marked_processed` (MINOR 4),
+  `test_reanalyze_run_ignores_calibration_overrides` (MINOR 5),
+  `test_shot_started_fires_and_grind_setting_is_persisted` +
+  `test_grind_setting_is_captured_at_dispatch` (MINOR 7).
+
+### Decisions
+- **IMPORTANT 3 implemented more strongly than suggested.** The review proposed asserting
+  `QThread.currentThread()` inside a `shot_finished` slot. That check would pass even if the bug
+  were present: if `_on_shot_finished` ran on the pool thread, re-emitting `shot_finished` to a
+  main-thread-connected slot would be queued back to the main thread and mask it. Instead the test
+  monkeypatches `session_controller.save_current_run` and records the thread at the DB call itself
+  — the actual invariant. Rationale is in the test docstring.
+- In-flight shot after `end_session` is now saved (under its dispatch session) rather than
+  reported as failed. Capture-at-dispatch makes the old "session ended" failure path both
+  unnecessary and lossy; the session row still exists with `ended_at` set.
+
+### Issues / Blockers
+- None. Deferred to the final whole-branch review (explicitly out of scope): the worker's
+  `except Exception` vs `BaseException` note, and the TDD-evidence observation.
+
+### Verification
+- Confirmed the 4 bug-fix tests are genuinely red against the pre-fix implementation by reverting
+  `session_controller.py` to `ed98052f` and re-running: exactly
+  `test_reanalyze_run_ignores_calibration_overrides`,
+  `test_shot_is_saved_under_its_dispatch_session_not_the_current_one`,
+  `test_end_session_clears_queue_and_inflight_shot_keeps_its_session`, and
+  `test_failed_shot_is_not_marked_processed` failed (4 failed, 12 passed). The other 3 new tests
+  pin already-correct behavior and pass on both revisions, as expected.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_session_controller.py -v`
+  → 16 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → 139 passed (132 + 7 new).
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/test_snapshot.py -q` → 1 passed.
+- `uv run --extra dev ruff check .` → All checks passed; both touched files format-clean (ran
+  `ruff format` once on the test file).
+- No existing test modified — `.claude/test-change-log.md` unchanged.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Final whole-branch review, then Phase 4 (watch-folder). `_processed` now has correct
+  success-only semantics for Phase 4 to consume.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3: complete (review fixes applied).

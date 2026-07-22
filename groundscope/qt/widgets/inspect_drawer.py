@@ -50,6 +50,12 @@ class InspectDrawer(QWidget):
 
         self._run_id: int | None = None
         self._baseline_params: AnalysisParams = AnalysisParams()
+        # The run's own params_json, verbatim, when that's what seeded _baseline_params -- None
+        # when the baseline came from session_params instead. This is what lets an untouched
+        # Re-analyze tell "this run already has its own override" apart from "this run tracks
+        # session params": both look identical as an AnalysisParams baseline, but only the first
+        # one must re-emit a dict (its own) rather than None. See _on_reanalyze_clicked.
+        self._baseline_override: dict | None = None
 
         layout = QVBoxLayout(self)
 
@@ -108,13 +114,19 @@ class InspectDrawer(QWidget):
         (session params apply) or a concrete override dict — is the run's own ``params_json`` if
         it has one, else ``session_params``. NULL/absent ``params_json`` is what "session params
         apply" means (spec §4), so a run with no override starts the form at the session baseline
-        and stays at ``None`` until the user actually changes something.
+        and stays at ``None`` until the user actually changes something. A run that *already has*
+        an override starts the form there too, but staying untouched must re-emit that same
+        override on Re-analyze, not ``None`` — see ``_on_reanalyze_clicked``.
         """
         self._run_id = int(getattr(run, "id"))
 
         run_params_json = getattr(run, "params_json", None)
-        baseline_json = run_params_json if run_params_json else session_params
-        self._baseline_params = params_from_json(baseline_json)
+        if run_params_json:
+            self._baseline_override = dict(run_params_json)
+            self._baseline_params = params_from_json(run_params_json)
+        else:
+            self._baseline_override = None
+            self._baseline_params = params_from_json(session_params)
         self.params_form.set_values(self._baseline_params)
 
         self.grind_setting_edit.blockSignals(True)
@@ -163,7 +175,13 @@ class InspectDrawer(QWidget):
     def _on_reanalyze_clicked(self) -> None:
         if self._run_id is None:
             return
-        params = None if self.params_form.is_at_baseline(self._baseline_params) else self.params_form.values()
+        if self.params_form.is_at_baseline(self._baseline_params):
+            # Untouched: preserve whatever was already pinned to this run, if anything. A run
+            # that already had its own params_json must not have it silently cleared to None by
+            # an unedited Re-analyze click -- only a run with no prior override collapses to None.
+            params = dict(self._baseline_override) if self._baseline_override is not None else None
+        else:
+            params = self.params_form.values()
         self.reanalyze_requested.emit(self._run_id, params)
 
 

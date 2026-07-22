@@ -2490,3 +2490,82 @@ were not touched.
   dispatch). 6.8–6.9 (`SessionView` assembly + its own test file) remain for 6c. Gate green:
   `QT_QPA_PLATFORM=offscreen pytest tests/qt/test_cockpit_interactive.py -v` → 24 passed; full suite →
   205 passed (181 baseline + 24 new); ruff check + format clean on touched files.
+
+[2026-07-22 15:40] - Phase 6b: review follow-up (2 Important fixes + 2 Minor)
+
+### Context
+Whole-branch reviewer (task-6b-review.md) returned "Needs fixes" on commit `da8d615f`: two Important
+findings — a real data-correctness bug in `InspectDrawer` and a robustness gap in `ShotRail` — plus
+four Minor notes. Strengths noted: debounce correctly built and rigorously spy-tested, orphaned-mode
+regression closed with proofs, exact scope discipline, `AnalysisParamsForm` judged a well-scoped
+abstraction rather than scope creep.
+
+### Actions Taken
+- **Important 1 (`groundscope/qt/widgets/inspect_drawer.py`):** `open_for` now records
+  `self._baseline_override` — the run's own `params_json`, verbatim, when that's what seeded the
+  form's baseline; `None` when the baseline came from `session_params` instead. `_on_reanalyze_clicked`
+  now branches on that: untouched + `_baseline_override is not None` → re-emit that same dict (a
+  copy); untouched + no override → `None` (unchanged); touched → `self.params_form.values()`
+  (unchanged). Previously an untouched form always collapsed to `None` regardless of whether the run
+  already had a real override, silently unpinning an already-tuned run on an ordinary "open inspect,
+  hit Re-analyze" click.
+- **Important 2 (`groundscope/qt/widgets/shot_rail.py`):** `mark_finished(run, *, path=None)` now
+  accepts an optional explicit `path` for the caller to correlate with, falling back to
+  `self._analyzing_key` only when omitted — matches the review's suggested signature. The "no matching
+  in-flight chip" fallback now `log.warning(...)`s (module logger, `groundscope.qt.widgets.shot_rail`)
+  instead of silently manufacturing a lookalike chip, and calls a new `_stop_stray_analyzing_chips()`
+  which stops the `QTimer` (via a new `ShotChip.stop_pulse()`) on any chip still claiming
+  `state="analyzing"` — defusing the runaway-pulse leak the review flagged, without erasing the
+  "still analyzing" chip itself (left as an honest visible symptom of the violated invariant rather
+  than vanishing). `self._analyzing_key` is now only cleared when it actually matches the resolved
+  `source_key`, mirroring `mark_failed`'s existing guard, so a mismatched explicit `path` doesn't
+  clobber tracking for a genuinely-still-in-flight shot.
+- **Minor 3 (`groundscope/qt/constants.py`, `shot_rail.py`):** moved the discarded-shot marker string
+  out of `shot_rail.py`'s private `_DISCARDED_MARKER` into a new exported
+  `constants.QUEUED_SHOT_DISCARDED_MARKER`, alongside the existing `IMAGE_SUFFIXES` (same
+  headless-safe, no-Qt-imports module). `shot_rail.py` now imports it. 6c is expected to have
+  `session_controller.py` emit using this same constant, per the review's own note.
+- **Minor 5 & 6 (`tests/qt/test_cockpit_interactive.py`):** added
+  `test_shot_rail_set_runs_called_twice_replaces_rather_than_accumulates` and
+  `test_inspect_drawer_edit_then_revert_to_baseline_re_emits_none` — both explicitly called out by
+  the review as brief-listed-but-untested.
+- New regression tests for the two Important fixes:
+  `test_inspect_drawer_untouched_reanalyze_with_existing_override_preserves_it`,
+  `test_shot_rail_mark_finished_accepts_explicit_path_for_correlation`,
+  `test_shot_rail_mark_finished_fallback_logs_and_defuses_the_stray_pulse`.
+- Net: 24 → 29 tests in `test_cockpit_interactive.py`.
+
+### Decisions
+- Re-emitted override on an untouched-but-previously-overridden run is the run's *original*
+  `params_json` dict verbatim (a `dict()` copy, not aliased), not a fully-resolved 6-key dict from
+  `AnalysisParamsForm.values()`. Matches the review's literal ask ("re-emit that same override dict")
+  and avoids silently normalizing a partial override (e.g. `{"quick": True}`) into a full one as a
+  side effect of an unrelated fix.
+- `_stop_stray_analyzing_chips()` scans all chips rather than trying to identify "the one specific
+  orphan" from the mismatched key alone — under the fallback branch there's no reliable way to know
+  which key the real in-flight chip is still sitting under, so a general sweep for anything still
+  `state="analyzing"` is the honest, simple fix. Scoped to only the fallback branch (the review's "in
+  that path"), not every `mark_finished` call, to keep the change minimal.
+- Did not touch the Minor-4 QSS hardcoded-hex note — explicitly deferred by the review to the
+  whole-branch review, same as before.
+
+### Issues / Blockers
+- None. Mutation-checked both Important fixes the same way as the original dispatch: reverted each fix
+  to its pre-fix form, confirmed the new regression test fails against it
+  (`test_inspect_drawer_untouched_reanalyze_with_existing_override_preserves_it`: `None == {...}`
+  mismatch; `test_shot_rail_mark_finished_fallback_logs_and_defuses_the_stray_pulse`: `isActive()`
+  still `True`), then restored both files and diffed clean before re-running the full suite.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 6c as before, plus: when wiring `SessionController`'s discard-queued reasons, use
+  `groundscope.qt.constants.QUEUED_SHOT_DISCARDED_MARKER` rather than a fresh string literal (Minor 3
+  follow-up the review asked 6c to close).
+
+### Plan Tracking
+- No plan-step change — 6.5–6.7 were already complete; this is a review-fix pass on the same scope.
+  Gate green: `QT_QPA_PLATFORM=offscreen pytest tests/qt/test_cockpit_interactive.py -v` → 29 passed;
+  full suite → 210 passed (181 baseline + 29 new); ruff check + format clean on touched files; golden
+  snapshot intact; core/analysis diff empty.

@@ -10,13 +10,14 @@
 - ``state="error"`` — failed; the failure message is the chip's tooltip.
 - ``state="discarded"`` — a queued shot dropped on session switch/end. These arrive through the
   same path as ``error`` (``SessionController`` reports them as ordinary failures whose reason
-  contains ``"queued shot discarded"``) but nothing went wrong, so they render muted rather than
-  alarming and are not retryable.
+  contains ``constants.QUEUED_SHOT_DISCARDED_MARKER``) but nothing went wrong, so they render
+  muted rather than alarming and are not retryable.
 - ``excluded`` (bool, independent of the above) — greyed out but still visible in the rail.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -35,11 +36,13 @@ from PySide6.QtWidgets import (
 )
 
 from groundscope.qt import theme
+from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
+
+log = logging.getLogger(__name__)
 
 _CHIP_SIZE = (84, 92)
 _THUMB_SIZE = 48
 _PULSE_INTERVAL_MS = 400
-_DISCARDED_MARKER = "queued shot discarded"
 
 
 class ShotChip(QFrame):
@@ -123,6 +126,15 @@ class ShotChip(QFrame):
     def _tick_pulse(self) -> None:
         self._pulse_phase = (self._pulse_phase + 1) % 4
         self._status_label.setText("Analyzing" + "." * self._pulse_phase)
+
+    def stop_pulse(self) -> None:
+        """Stop the analyzing-state pulse timer without touching ``state`` or its text.
+
+        Used by ``ShotRail`` to defuse a stray chip's runaway timer when the "at most one chip
+        analyzing at a time" invariant is violated, without erasing the "still analyzing" visual
+        that's the honest symptom of that violation — see ``ShotRail._stop_stray_analyzing_chips``.
+        """
+        self._pulse_timer.stop()
 
     # -- content -----------------------------------------------------------------------------
 
@@ -216,12 +228,32 @@ class ShotRail(QFrame):
         chip.set_state("analyzing")
         self._analyzing_key = path
 
-    def mark_finished(self, run: Any) -> None:
-        source_key = self._analyzing_key
+    def mark_finished(self, run: Any, *, path: str | None = None) -> None:
+        """Re-key the in-flight chip to ``run.id``.
+
+        ``path`` lets the caller correlate explicitly instead of trusting our own
+        ``_analyzing_key`` bookkeeping; omitted (the common case, matching
+        ``SessionController``'s strict-serial queue), it falls back to ``_analyzing_key``. Explicit
+        correlation matters because this rail has no way to independently verify that
+        ``_analyzing_key`` still points at the shot that's actually finishing — a duplicate/late
+        signal, or any future relaxation of "at most one shot in flight", would otherwise re-key
+        the wrong chip silently.
+        """
+        source_key = path if path is not None else self._analyzing_key
         chip = self._chips.pop(source_key, None) if source_key is not None else None
         if chip is None:
-            # Defensive: a run finished with no matching in-flight chip (e.g. the rail was
-            # rebuilt mid-flight). Build fresh rather than silently dropping the run.
+            # The "exactly one path-keyed chip is in flight" invariant this rail relies on was
+            # violated (duplicate/late mark_finished, or two shots overlapping) — surface it
+            # loudly rather than quietly manufacturing a lookalike chip: log so it's diagnosable,
+            # and defuse any chip still ticking as "analyzing" so it isn't a runaway QTimer/an
+            # orphaned chip that pulses forever with nothing to end it.
+            log.warning(
+                "ShotRail.mark_finished: no in-flight chip for key %r (run id=%s); "
+                "building a new chip instead of re-keying",
+                source_key,
+                getattr(run, "id", None),
+            )
+            self._stop_stray_analyzing_chips()
             chip = self._new_chip(None)
             self._track_layout.insertWidget(0, chip)
 
@@ -234,13 +266,14 @@ class ShotRail(QFrame):
         chip.set_excluded(bool(getattr(run, "excluded", False)))
         chip.apply_target(self._target)
         self._chips[run_id] = chip
-        self._analyzing_key = None
+        if self._analyzing_key == source_key:
+            self._analyzing_key = None
 
     def mark_failed(self, path: str, reason: str) -> None:
         chip = self._chips.get(path)
         if chip is None:
             return
-        state = "discarded" if _DISCARDED_MARKER in reason else "error"
+        state = "discarded" if QUEUED_SHOT_DISCARDED_MARKER in reason else "error"
         chip.set_error(state, reason)
         if self._analyzing_key == path:
             self._analyzing_key = None
@@ -294,6 +327,12 @@ class ShotRail(QFrame):
             chip.deleteLater()
         self._chips.clear()
         self._analyzing_key = None
+
+    def _stop_stray_analyzing_chips(self) -> None:
+        """Defuse any chip still pulsing as ``"analyzing"`` — see ``mark_finished``'s fallback."""
+        for chip in self._chips.values():
+            if chip.property("state") == "analyzing":
+                chip.stop_pulse()
 
 
 def _captured_key(run: Any) -> datetime:

@@ -8,6 +8,7 @@ whole job is to prove it *never* calls it from the threshold slider.
 
 from __future__ import annotations
 
+import logging
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -97,6 +98,49 @@ def test_shot_rail_queued_started_finished_transitions_and_rekeys(qtbot):
     assert chip.property("state") == "ok"
     assert chip._setting_label.text() == "6.5"
     assert chip._d50_label.text() == "410µm"
+
+
+def test_shot_rail_mark_finished_accepts_explicit_path_for_correlation(qtbot):
+    """mark_finished(run, path=...) lets the caller correlate explicitly instead of trusting the
+    rail's own _analyzing_key bookkeeping (review Important-2)."""
+    rail = ShotRail()
+    qtbot.addWidget(rail)
+    path = "/tmp/shot-a.jpg"
+    rail.add_queued(path)
+    rail.mark_started(path)
+
+    rail.mark_finished(_run(id=99), path=path)
+
+    assert path not in rail._chips
+    assert rail._chips[99].key == 99
+    assert rail._chips[99].property("state") == "ok"
+
+
+def test_shot_rail_mark_finished_fallback_logs_and_defuses_the_stray_pulse(qtbot, caplog):
+    """A mark_finished with no matching in-flight chip (duplicate/late signal, or the caller's
+    correlation disagreeing with our _analyzing_key) must not silently duplicate a chip while
+    leaving the real one pulsing forever — review Important-2."""
+    rail = ShotRail()
+    qtbot.addWidget(rail)
+
+    real_path = "/tmp/real-in-flight-shot.jpg"
+    rail.add_queued(real_path)
+    rail.mark_started(real_path)
+    stray_chip = rail._chips[real_path]
+    assert stray_chip.property("state") == "analyzing"
+    assert stray_chip._pulse_timer.isActive()
+
+    with caplog.at_level(logging.WARNING, logger="groundscope.qt.widgets.shot_rail"):
+        rail.mark_finished(_run(id=7), path="/tmp/unrelated-late-signal.jpg")
+
+    assert "no in-flight chip" in caplog.text
+    assert 7 in rail._chips  # a fresh chip was built rather than raising or silently dropping the run
+    assert rail._chips[7].property("state") == "ok"
+    # The real in-flight chip is still there, still visibly "analyzing" (an honest symptom of the
+    # violated invariant) -- but its timer must be stopped, not left ticking forever.
+    assert real_path in rail._chips
+    assert stray_chip.property("state") == "analyzing"
+    assert not stray_chip._pulse_timer.isActive()
 
 
 def test_shot_rail_mark_failed_normal_reason_yields_error_with_tooltip(qtbot):
@@ -202,6 +246,19 @@ def test_shot_rail_missing_thumbnail_does_not_raise(qtbot):
     rail.set_runs([_run(id=1, thumbnail_path="/nonexistent/path/thumb.jpg")])  # must not raise
 
     assert not rail._chips[1]._thumb.pixmap().isNull()  # placeholder used instead
+
+
+def test_shot_rail_set_runs_called_twice_replaces_rather_than_accumulates(qtbot):
+    rail = ShotRail()
+    qtbot.addWidget(rail)
+
+    rail.set_runs([_run(id=1), _run(id=2)])
+    assert set(rail._chips.keys()) == {1, 2}
+
+    rail.set_runs([_run(id=3)])
+
+    assert set(rail._chips.keys()) == {3}
+    assert _chip_order(rail) == [3]
 
 
 # --- CalibrationSheet --------------------------------------------------------------------------
@@ -310,6 +367,41 @@ def test_inspect_drawer_modified_reanalyze_emits_dict(qtbot):
     run_id, params = blocker.args
     assert run_id == 3
     assert params["quick"] is True
+
+
+def test_inspect_drawer_untouched_reanalyze_with_existing_override_preserves_it(qtbot):
+    """Review Important-1: a run that already carries a per-run params_json override must not have
+    it silently cleared to None by an unedited Re-analyze click — an entirely ordinary interaction
+    ("open inspect, hit Re-analyze"), not an edge case. Only a run with NO prior override should
+    collapse an untouched form to None."""
+    drawer = InspectDrawer()
+    qtbot.addWidget(drawer)
+    override = {"quick": True, "max_cluster_axis": 250.0}
+    drawer.open_for(_run(id=4, params_json=override), session_params={"quick": False})
+
+    with qtbot.waitSignal(drawer.reanalyze_requested, timeout=1000) as blocker:
+        drawer.reanalyze_button.click()
+
+    run_id, params = blocker.args
+    assert run_id == 4
+    assert params == override  # the run's own override, verbatim -- not None, not expanded/merged
+
+
+def test_inspect_drawer_edit_then_revert_to_baseline_re_emits_none(qtbot):
+    """Round-trip for the None/dict boundary (review Minor-6): editing a field and then setting it
+    back to its original baseline value must land back on the same untouched-baseline outcome —
+    here, no prior override, so back-at-baseline means None again, not a dict."""
+    drawer = InspectDrawer()
+    qtbot.addWidget(drawer)
+    drawer.open_for(_run(id=6, params_json=None), session_params=None)  # baseline: quick=False
+
+    drawer.params_form.quick_check.setChecked(True)
+    drawer.params_form.quick_check.setChecked(False)  # back to the original baseline value
+
+    with qtbot.waitSignal(drawer.reanalyze_requested, timeout=1000) as blocker:
+        drawer.reanalyze_button.click()
+
+    assert blocker.args == [6, None]
 
 
 def test_inspect_drawer_region_and_erase_buttons_set_viewer_mode(qtbot):

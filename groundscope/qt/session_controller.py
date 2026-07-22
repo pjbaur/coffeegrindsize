@@ -75,6 +75,7 @@ calibration gate.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -96,6 +97,8 @@ from groundscope.qt.run_lifecycle import (
     run_metrics_payload,
     save_current_run,
 )
+
+log = logging.getLogger(__name__)
 
 # Debounce before submitting a newly-seen watched file: it may still be writing.
 _WATCH_DEBOUNCE_MS = 500
@@ -577,7 +580,22 @@ class SessionController(QObject):
             self._processed.add(path)  # only a completed shot counts as processed
             # Non-terminal companion, emitted first so a shot_finished consumer already has
             # the detection geometry cached (see the module docstring's shot_analyzed note).
-            self.shot_analyzed.emit(saved.id, state)
+            # Isolated: this is the only place arbitrary consumer code runs *ahead* of a
+            # terminal signal, and a non-terminal companion must never be able to cost a shot
+            # its terminal signal.
+            #
+            # Belt-and-braces, deliberately: on PySide6 6.11 a raising slot is absorbed inside
+            # emit() itself (printed via the unraisable hook) and never reaches this except, so
+            # today the invariant holds without help and this catch is dead code. It is kept
+            # because that behavior is version- and binding-dependent — PyQt aborts the process,
+            # and older/other builds propagate out of emit() — and this invariant is too
+            # load-bearing to rest on an undocumented property of one binding version. The
+            # regression test pins the *invariant* (shot_finished still fires), not this
+            # mechanism, so it stays meaningful whichever way a future PySide6 jumps.
+            try:
+                self.shot_analyzed.emit(saved.id, state)
+            except Exception:  # noqa: BLE001 - see above; must not reach the terminal emit
+                log.exception("shot_analyzed consumer raised; continuing to shot_finished")
             self.shot_finished.emit(saved)
         finally:
             self._finish_shot()

@@ -293,6 +293,24 @@ class ShotRail(QFrame):
             chip.apply_target(target)
             self._track_layout.insertWidget(self._track_layout.count() - 1, chip)  # append before the trailing stretch
 
+    def update_run(self, run: Any) -> None:
+        """Repaint one already-run-keyed chip in place from ``run``. No-op if it isn't here.
+
+        The targeted counterpart to :meth:`set_runs`. A caller that changed exactly one run (an
+        edited grind setting, metrics recomputed after an erase) can repaint just that chip;
+        going through ``set_runs`` instead would clear the whole rail, taking with it the
+        path-keyed chips of shots still queued or in flight — which have no run row to be
+        rebuilt from, so they would simply vanish until their own signals re-created them.
+        """
+        chip = self._chips.get(getattr(run, "id", None))
+        if chip is None:
+            return
+        chip.set_thumbnail(getattr(run, "thumbnail_path", None))
+        chip.set_grind_setting(getattr(run, "grind_setting", None))
+        chip.set_d50(getattr(run, "d50_um", None))
+        chip.set_excluded(bool(getattr(run, "excluded", False)))
+        chip.apply_target(self._target)  # D50 may have moved across the hit/miss boundary
+
     def set_excluded(self, run_id: int, excluded: bool) -> None:
         chip = self._chips.get(run_id)
         if chip is not None:

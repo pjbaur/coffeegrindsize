@@ -2660,3 +2660,68 @@ assembles them into `SessionView` and wires `SessionController` to everything.
   clean on all touched files; golden snapshot intact; `groundscope/core` + `groundscope/analysis`
   diff empty. Full suite run 6x and the qt subset 3x: 0 failures, 0 occurrences of the known
   intermittent `FigureCanvasQTAgg already deleted` teardown message.
+
+---
+
+[2026-07-22 15:55] - Phase 6c review fixes: drawer tool state on eviction; non-terminal emit guard
+
+### Context
+6c review (`task-6c-review.md`) returned **Needs fixes**: two Important, seven Minor (four deferred
+to Phase 7 / the whole-branch review). Plan steps 6.8/6.9 remain complete; this is a fix pass.
+
+### Actions Taken
+- **I1** `session_view.py`: new `_revoke_detection_tools(run_id)`, called from `_on_shot_analyzed`
+  on every LRU eviction and from `_on_reanalyze_requested`. The drawer's tools-enabled decision was
+  made once at open and never revisited, so three later shots evicted the open run's state and left
+  both buttons live over nothing. Also added `_edit_target()`, which replaces the two silent
+  `return`s in `_on_region_selected`/`_on_erase_requested` with a reported one, plus a message when
+  an erase circle catches no particles.
+- **I2** `session_controller.py`: wrapped `shot_analyzed.emit` in try/except + module logger so a
+  raising consumer can never cost a shot its terminal signal.
+- **M1**: `_on_region_selected` now wraps its synchronous `detect_particles()` in
+  `except (ValueError, RuntimeError)`, matching `_on_reanalyze_requested`.
+- **M2**: image loading hoisted out of `_run_calibration_sheet` into its two callers, so
+  "Could not open X" is no longer overwritten by "Calibration cancelled".
+- **M3**: discard status messages batched via `QTimer.singleShot(0, ...)` →
+  `_flush_discard_notice`, reporting once ("Session ended; 3 queued shots discarded"). Genuine
+  errors keep their immediate per-file message.
+- **M4**: `refresh()` default flipped to `rebuild_rail=False`; only `_on_session_changed` rebuilds.
+  Added `ShotRail.update_run(run)` (targeted counterpart to `set_runs`) and `_repaint_chip`, so the
+  per-run write paths repaint just their chip.
+- **M7**: `_load_image` now catches `Exception` (PIL's `DecompressionBombError` derives from
+  `Exception`, not `OSError`, so it escaped the old guard) and logs.
+- **M9**: corrected the module docstring — a retried path reuses its error chip, it does not get a
+  fresh one.
+- **M11**: `_busy_cursor` converted from a lowercase class to `@contextmanager`.
+- Tests: +6 in `test_cockpit.py`, +1 in `test_session_controller.py`. Two existing tests edited
+  (logged in `.claude/test-change-log.md`).
+
+### Decisions
+- **I2's stated mechanism does not hold on PySide6 6.11** — verified experimentally: a raising slot
+  is absorbed inside `emit()` (unraisable hook) and never propagates, so the terminal signal was
+  already safe and the new `except` is currently dead code. Kept anyway (PyQt aborts; other builds
+  propagate; the invariant is too load-bearing to rest on one binding's undocumented behaviour) but
+  the regression test asserts the *invariant*, not the guard, so it stays meaningful either way.
+  An earlier draft asserting the log record was discarded as untestable-by-construction here.
+- Aggregated discard message derives its cause from the reason prefix before the shared marker
+  (`reason.split(";")[0]`); one burst = one `_discard_queued` call = one shared cause.
+- `_repopulate(view)` test helper introduced rather than sprinkling `rebuild_rail=True`, so the
+  tests say what they mean ("as a session change would").
+
+### Issues / Blockers
+- None. All three behavioural fixes mutation-checked: reverting the eviction revoke, the discard
+  aggregation, and the `rebuild_rail` default each fails its own test and only that test.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 7: extract `include_run`/`set_run_grind_setting`/`apply_run_edit` onto `SessionController`
+  (review M8 layering); fix `start_session(watch_folder=)` to call `enable_watch` like
+  `resume_session` does, then delete the `main_window` workaround; add an `edited` marker column so
+  a manually-edited run is self-describing.
+
+### Plan Tracking
+- No plan-step change — 6.8/6.9 already complete; this is a review-fix pass on the same scope.
+  Gate: `pytest tests/qt/ -v` → 162 passed; full suite → 269 passed; `ruff check .` clean;
+  `ruff format --check` clean on all touched files; golden snapshot intact; core/analysis diff empty.

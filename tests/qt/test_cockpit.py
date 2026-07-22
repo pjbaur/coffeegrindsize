@@ -119,6 +119,17 @@ def _line_count(chart) -> int:
 _DROP_KEEPALIVE: list = []
 
 
+def _repopulate(view: SessionView) -> None:
+    """Put the session's persisted runs on screen, as a real session change would.
+
+    These tests write runs straight to the DB *after* ``start_session`` has already emitted
+    ``session_changed``, so they need the one destructive rail rebuild that a genuine session
+    change performs. ``refresh()`` deliberately no longer rebuilds by default — that would
+    destroy the chips of shots still queued or in flight — so the flag is explicit here.
+    """
+    view.refresh(rebuild_rail=True)
+
+
 def _drop_event(path: str) -> QDropEvent:
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(path)])
@@ -388,7 +399,7 @@ def test_charts_and_rail_refresh_issues_exactly_one_repository_query(view, contr
         return real(session, session_id, **kwargs)
 
     monkeypatch.setattr(module.repository, "session_runs", counting)
-    view.refresh()
+    _repopulate(view)
 
     assert len(calls) == 1
 
@@ -436,7 +447,9 @@ def test_discarded_shot_renders_as_discarded_not_error(
     after the view handled ``shot_failed``. That is deliberate: ``end_session`` emits
     ``session_changed(None)`` immediately afterwards, and clearing to an inactive cockpit
     rebuilds the rail — so the chip is real but short-lived, and the status message (asserted
-    below) is what carries the news past the teardown.
+    below) is what carries the news past the teardown. That message is now batched onto the
+    next event-loop turn so a burst reports once, hence the ``waitUntil`` rather than a
+    straight-line assertion.
     """
     controller.start_session(burr_set_id)
     _calibrate(controller)
@@ -450,7 +463,9 @@ def test_discarded_shot_renders_as_discarded_not_error(
 
     observed: list[tuple[str, str]] = []
     messages: list[str] = []
+    finished: list = []
     view.status_message.connect(messages.append)
+    controller.shot_finished.connect(finished.append)
     controller.shot_failed.connect(
         lambda path, reason: observed.append((reason, view.rail._chips[path].property("state")))
     )
@@ -460,10 +475,63 @@ def test_discarded_shot_renders_as_discarded_not_error(
     reason, state = observed[0]
     assert QUEUED_SHOT_DISCARDED_MARKER in reason
     assert state == "discarded"
+
+    # Both are pending on the event loop — the batched discard notice and the in-flight shot
+    # that end_session lets finish. Waited on together so neither ordering can wedge the test.
+    qtbot.waitUntil(lambda: bool(messages) and bool(finished), timeout=15000)
     assert any(QUEUED_SHOT_DISCARDED_MARKER in message for message in messages)
 
-    with qtbot.waitSignal(controller.shot_finished, timeout=15000):
-        pass
+
+def test_many_discarded_shots_report_once_with_a_count(qtbot, view, controller, burr_set_id):
+    """``showMessage`` keeps only the last message, so N per-file emits showed one filename
+    and lost the count entirely. One aggregated message is the honest feedback."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    # Three queued behind an in-flight shot, all discarded together by end_session.
+    controller._busy = True
+    for name in ("a.png", "b.png", "c.png"):
+        controller._queue.append(name)
+        controller.shot_queued.emit(name)
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    controller.end_session()
+    qtbot.waitUntil(lambda: bool(messages), timeout=2000)
+
+    assert len(messages) == 1
+    assert "3 queued shots discarded" in messages[0]
+    assert messages[0].startswith("Session ended")
+
+
+def test_a_single_discarded_shot_still_reports_its_own_reason(qtbot, view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._busy = True
+    controller._queue.append("only.png")
+    controller.shot_queued.emit("only.png")
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    controller.end_session()
+    qtbot.waitUntil(lambda: bool(messages), timeout=2000)
+
+    assert messages == [f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}"]
+
+
+def test_a_genuine_error_reports_immediately_and_names_the_file(qtbot, view, controller, burr_set_id, tmp_path):
+    """Only discards are batched; a real failure keeps its own per-file message."""
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a real image")
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    view.receive_image(str(broken))
+    with qtbot.waitSignal(controller.shot_failed, timeout=15000):
+        _accept_prompt(qtbot, view, "6.0")
+
+    assert any(message.startswith("broken.png:") for message in messages)
 
 
 def test_failed_shot_renders_as_error_and_retry_resubmits(qtbot, view, controller, burr_set_id, tmp_path):
@@ -499,7 +567,7 @@ def test_session_changed_updates_header_and_target(view, controller, burr_set_id
 def test_ending_the_session_clears_to_an_inactive_cockpit(view, controller, burr_set_id, monkeypatch):
     controller.start_session(burr_set_id)
     _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
-    view.refresh()
+    _repopulate(view)
     assert _line_count(view.psd_chart) == 1
 
     controller.end_session()
@@ -632,7 +700,7 @@ def test_recalibrate_without_any_shot_reports_instead_of_opening_the_sheet(view,
 def test_chip_clicked_opens_the_drawer_for_that_run(view, controller, burr_set_id):
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
-    view.refresh()
+    _repopulate(view)
 
     view.rail._chips[run_id].clicked.emit()
 
@@ -644,7 +712,7 @@ def test_drawer_for_a_run_with_no_cached_state_disables_the_detection_tools(view
     """6c.5: raw cluster geometry is not persisted, so a resumed/evicted run has no overlay."""
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
-    view.refresh()
+    _repopulate(view)
 
     view.rail.chip_clicked.emit(run_id)
 
@@ -680,6 +748,69 @@ def test_overlay_state_cache_is_bounded_to_three_runs(view, controller, burr_set
     assert list(view._overlay_states) == [3, 4, 5]
 
 
+def test_evicting_the_open_drawers_state_disables_its_tools_while_it_stays_open(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """The enabled/disabled decision must be revisited, not made once at open.
+
+    Reachable in normal use: a watch folder delivers a batch while the user is inspecting an
+    older shot. Without this, both buttons stay live and every gesture silently no-ops — the
+    exact state 6c.5 exists to prevent, just reached after opening rather than at open.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    assert view.drawer.erase_button.isEnabled()
+
+    # Three later shots evict this run's state while the drawer stays open on it.
+    for later_id in range(run_id + 1, run_id + 4):
+        controller.shot_analyzed.emit(later_id, object())
+
+    assert run_id not in view._overlay_states
+    assert view.drawer.current_run_id == run_id  # still open on the evicted run
+    assert not view.drawer.erase_button.isEnabled()
+    assert not view.drawer.region_button.isEnabled()
+    assert view.drawer.tools_hint_label.isVisible()
+
+
+def test_evicting_a_different_runs_state_leaves_the_open_drawer_alone(qtbot, view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    # Two more shots: the cache holds 3, so nothing is evicted yet.
+    controller.shot_analyzed.emit(run_id + 1, object())
+    controller.shot_analyzed.emit(run_id + 2, object())
+
+    assert run_id in view._overlay_states
+    assert view.drawer.erase_button.isEnabled()
+
+
+def test_a_tool_gesture_with_no_cached_state_reports_instead_of_no_opping(view, controller, burr_set_id):
+    """Backstop: even if the tools are somehow live, a gesture must not vanish silently."""
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    _repopulate(view)
+    view.rail.chip_clicked.emit(run_id)  # no cached state → tools disabled
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    view.drawer.erase_requested.emit(10.0, 10.0, 5.0)
+    view.drawer.region_selected.emit(None)
+
+    assert len(messages) == 2
+    assert all("Re-analyze" in message for message in messages)
+
+
 def test_switching_sessions_drops_the_overlay_cache_but_excluding_a_run_does_not(
     view, controller, burr_set_id, session_factory
 ):
@@ -707,7 +838,7 @@ def test_excluding_a_run_greys_the_chip_and_drops_it_from_both_charts(view, cont
         grind_setting="7.0",
         captured_at=datetime(2026, 7, 20, 13, 0, 0),
     )
-    view.refresh()
+    _repopulate(view)
     assert _line_count(view.psd_chart) == 2
 
     view.rail.chip_clicked.emit(dropped)
@@ -723,7 +854,7 @@ def test_excluding_a_run_greys_the_chip_and_drops_it_from_both_charts(view, cont
 def test_un_excluding_a_run_restores_it_to_the_charts(view, controller, burr_set_id):
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id, excluded=True)
-    view.refresh()
+    _repopulate(view)
     assert _line_count(view.psd_chart) == 0
 
     view.rail.chip_clicked.emit(run_id)
@@ -733,13 +864,41 @@ def test_un_excluding_a_run_restores_it_to_the_charts(view, controller, burr_set
     assert view.rail._chips[run_id].property("excluded") is False
 
 
+def test_a_drawer_write_during_an_in_flight_shot_leaves_the_analyzing_chip_alone(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """Only a session change may rebuild the rail; a per-run edit must not take out other chips."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    stored = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    _repopulate(view)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_started, timeout=15000):
+        _accept_prompt(qtbot, view, "9.0")
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+
+    # Edit a *different*, already-stored run while the shot is still in flight.
+    view.rail.chip_clicked.emit(stored)
+    view.drawer.grind_setting_edit.setText("3.5")
+    view.drawer.grind_setting_edit.editingFinished.emit()
+
+    assert good_image in view.rail._chips  # the in-flight chip survived the write
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+    # ...and the edited run's own chip still repainted, without a full rebuild.
+    assert view.rail._chips[stored]._setting_label.text() == "3.5"
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000):
+        pass
+
+
 def test_editing_the_grind_setting_persists_it_and_reflows_the_trend_axis(
     view, controller, burr_set_id, session_factory
 ):
     """The trend chart's x-axis switches to shot order the moment one setting is unparseable."""
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
-    view.refresh()
+    _repopulate(view)
     assert view.trend_chart._figure.axes[0].get_xlabel() == "Grind Setting"
 
     view.rail.chip_clicked.emit(run_id)
@@ -793,7 +952,7 @@ def test_erasing_particles_updates_the_overlay_and_the_persisted_metrics(
 def test_closing_the_drawer_forgets_its_run(view, controller, burr_set_id):
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
-    view.refresh()
+    _repopulate(view)
 
     view.rail.chip_clicked.emit(run_id)
     view.drawer.close_button.click()

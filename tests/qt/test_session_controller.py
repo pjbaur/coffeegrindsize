@@ -409,6 +409,44 @@ def test_defensive_start_next_discard_reason_carries_the_marker(controller, burr
     assert reasons == [f"No calibrated session; {QUEUED_SHOT_DISCARDED_MARKER}"]
 
 
+@pytest.mark.qt_no_exception_capture  # the raise below is the point of the test, not a failure
+def test_a_raising_shot_analyzed_consumer_cannot_cost_the_terminal_signal(
+    qtbot, controller, burr_set_id, good_image, second_good_image
+):
+    """``shot_analyzed`` is the only place consumer code runs ahead of a terminal signal.
+
+    This pins the *invariant*, not the mechanism that currently provides it. On PySide6 6.11 a
+    raising slot is absorbed inside ``emit()`` and never reaches the controller's ``except``, so
+    the guard there is presently dead code and this test would pass without it. That is exactly
+    why the assertion is written against observable behaviour: if a future PySide6 propagates out
+    of ``emit()`` instead, this test keeps holding the line and the guard starts earning its keep.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    # Records before raising, so the test cannot pass for the wrong reason (a consumer that was
+    # never actually invoked would trivially "not cost the terminal signal").
+    ran: list[int] = []
+
+    def exploding_consumer(run_id: int, _state: object) -> None:
+        ran.append(run_id)
+        raise ZeroDivisionError("consumer boom")
+
+    controller.shot_analyzed.connect(exploding_consumer)
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        controller.submit_shot(good_image)
+
+    assert ran  # the consumer really ran and really raised
+    assert blocker.args[0].n_particles == 2  # terminal signal still carried a real run
+    assert controller._busy is False
+
+    # And the queue is not wedged: the next shot still runs to completion.
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as next_blocker:
+        controller.submit_shot(second_good_image)
+    assert next_blocker.args[0].n_particles == 2
+
+
 def test_every_queued_shot_gets_exactly_one_terminal_signal(
     qtbot, controller, burr_set_id, good_image, second_good_image
 ):

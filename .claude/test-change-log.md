@@ -342,3 +342,80 @@
 
 ### Follow-up Required
 - None. Every `MainWindow(...)` construction in `tests/qt/` now passes an injected `session_factory`.
+
+---
+
+[2026-07-22 15:40] - Test Change: tests/qt/test_cockpit.py — `view.refresh()` setup calls, and the
+status-message assertion in `test_discarded_shot_renders_as_discarded_not_error`
+
+### Original Behavior
+Two distinct edits, both in tests added earlier in this same phase (commit `6956edfb`):
+
+1. **Ten setup calls to `view.refresh()`** relied on `SessionView.refresh()` defaulting to
+   `rebuild_rail=True`, i.e. on a bare `refresh()` repopulating the shot rail from persisted runs.
+   After the 6c-review fix M4 flipped that default to `False`, those calls no longer built any
+   chips, so `test_chip_clicked_opens_the_drawer_for_that_run` and
+   `test_un_excluding_a_run_restores_it_to_the_charts` failed with `KeyError` on `rail._chips`.
+2. **`test_discarded_shot_renders_as_discarded_not_error`** asserted
+   `any(MARKER in message for message in messages)` on a straight line immediately after
+   `controller.end_session()`, because the discard status message was emitted synchronously.
+
+### Change Made
+1. Introduced a named helper and routed all ten call sites through it
+   (`tests/qt/test_cockpit.py`):
+   ```python
+   def _repopulate(view: SessionView) -> None:
+       """Put the session's persisted runs on screen, as a real session change would. ..."""
+       view.refresh(rebuild_rail=True)
+   ```
+   Before: `view.refresh()` — After: `_repopulate(view)`. No assertion was touched.
+2. Before: `assert any(MARKER in message ...)` directly after `end_session()`.
+   After: `qtbot.waitUntil(lambda: bool(messages) and bool(finished), timeout=15000)` first, then
+   the same assertion, with `finished` collecting `shot_finished`. The trailing
+   `qtbot.waitSignal(shot_finished)` block was folded into that same `waitUntil` (waiting for the
+   signal *after* a `waitUntil` that already spins the loop made it wait for a second emission
+   that never comes).
+
+### Justification
+Fixing the tests, not hiding a bug — in both cases the *production requirement changed* under
+them, as directed by the 6c review:
+
+1. M4: `refresh()` rebuilding the rail by default is destructive (`ShotRail.set_runs` clears every
+   chip, including the path-keyed ones for shots still queued or in flight, which have no run row
+   to be rebuilt from). Only a genuine session change should pay that. The tests were using
+   `refresh()` as a stand-in for "the session's runs are now on screen", which in production is a
+   `session_changed` rebuild — so the helper makes them express what they always meant, and the
+   name documents it. The *assertions* are unchanged, so what each test verifies is identical.
+2. M3: the discard status message is now deliberately batched onto the next event-loop turn so a
+   burst of N discards reports once with a count instead of N times into a status bar that only
+   shows the last. A synchronous assertion cannot observe a deliberately-deferred emission.
+
+### Risk Assessment
+Low, and specifically checked rather than assumed:
+- Both changed behaviours were **mutation-checked**: reverting M4's default to `True` fails
+  `test_a_drawer_write_during_an_in_flight_shot_leaves_the_analyzing_chip_alone`; removing M3's
+  aggregation fails `test_many_discarded_shots_report_once_with_a_count`. Neither test passes
+  vacuously.
+- The `_repopulate` rename cannot mask a regression: every test still asserts the same rail/chart
+  content it did before, and the *new* default (`rebuild_rail=False`) is itself now covered by a
+  test that would have caught the old behaviour.
+- Scenario that could newly go untested: a caller relying on a bare `refresh()` to rebuild the
+  rail. Covered — `_on_session_changed` is the sole such caller and passes `rebuild_rail=True`
+  explicitly, asserted by `test_resumed_session_repopulates_header_charts_and_rail` and
+  `test_ending_the_session_clears_to_an_inactive_cockpit`.
+- The `waitUntil` uses a 15s budget and waits on both pending conditions together, so it cannot
+  become order-dependent or flaky on a slow machine.
+
+### Linked Code Changes
+- `groundscope/qt/session_view.py`: `refresh(..., rebuild_rail=False)` default flip; new
+  `_repaint_chip`; `_on_shot_failed` discard batching + `_flush_discard_notice`.
+- `groundscope/qt/widgets/shot_rail.py`: new `update_run(run)` — the targeted repaint that makes
+  `rebuild_rail=False` viable for the per-run write paths.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None. Three tests were *added* alongside these edits (`..._drawer_write_during_an_in_flight_shot...`,
+  `..._many_discarded_shots_report_once_with_a_count`, `..._a_single_discarded_shot_still_reports_its_own_reason`)
+  so the newly-specified behaviour is pinned rather than merely accommodated.

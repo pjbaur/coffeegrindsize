@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from groundscope.data import repository
 from groundscope.data.db import session_scope
+from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.run_lifecycle import load_run
 from groundscope.qt.session_controller import SessionController
 
@@ -354,6 +355,58 @@ def test_end_session_clears_queue_and_inflight_shot_keeps_its_session(
     with session_scope(session_factory) as session_db:
         runs = repository.session_runs(session_db, session.id)
     assert len(runs) == 1  # the queued shot never ran
+
+
+def test_discard_reasons_carry_the_shared_marker_the_rail_classifies_on(
+    qtbot, controller, burr_set_id, second_burr_set_id, good_image, second_good_image
+):
+    """Every discard reason must contain ``QUEUED_SHOT_DISCARDED_MARKER``.
+
+    ``ShotRail.mark_failed`` renders a chip as muted ``discarded`` rather than alarming
+    ``error`` purely by substring-matching that constant. Asserting on the constant (not on
+    a re-typed literal) is what keeps producer and consumer from drifting apart.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    reasons: list[str] = []
+    controller.shot_failed.connect(lambda _path, reason: reasons.append(reason))
+
+    # 1. Session ended while a shot was queued.
+    controller.submit_shot(good_image)  # in flight
+    controller.submit_shot(second_good_image)  # queued
+    controller.end_session()
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000):
+        pass
+
+    # 2. Session switched while a shot was queued.
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.submit_shot(good_image)
+    controller.submit_shot(second_good_image)
+    controller.start_session(second_burr_set_id)
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000):
+        pass
+
+    assert len(reasons) == 2
+    assert all(QUEUED_SHOT_DISCARDED_MARKER in reason for reason in reasons)
+    # The distinct prefixes survive: they are what tells the two cases apart.
+    assert reasons[0].startswith("Session ended;")
+    assert reasons[1].startswith("Session changed;")
+
+
+def test_defensive_start_next_discard_reason_carries_the_marker(controller, burr_set_id, good_image):
+    """The third (defensive, normally unreachable) discard path uses the constant too."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._queue.append(good_image)
+    controller._params = None  # force _start_next's defensive drop
+
+    reasons: list[str] = []
+    controller.shot_failed.connect(lambda _path, reason: reasons.append(reason))
+    controller._start_next()
+
+    assert reasons == [f"No calibrated session; {QUEUED_SHOT_DISCARDED_MARKER}"]
 
 
 def test_every_queued_shot_gets_exactly_one_terminal_signal(

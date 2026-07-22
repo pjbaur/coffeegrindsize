@@ -181,6 +181,17 @@ QFrame[shotChip="true"][excluded="true"] {
     background: #F5F2EE;
 }
 
+QFrame[grindPrompt="true"] {
+    background: #FFFFFF;
+    border: 1px solid #5C3A1E;
+    border-radius: 10px;
+}
+
+QLabel#DropHint {
+    font-size: 10pt;
+    color: #6F665D;
+}
+
 QLabel#MetricTag[hit="true"] {
     color: #3F7D3F;
     font-weight: 600;

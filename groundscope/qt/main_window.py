@@ -23,6 +23,7 @@ from groundscope.data.db import session_scope
 from groundscope.data.models import BurrSet, Grinder
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog, NewRunDialog
+from groundscope.qt.dialogs.new_session import NewSessionDialog
 from groundscope.qt.library_view import LibraryView
 from groundscope.qt.session_controller import SessionController
 from groundscope.qt.session_view import SessionView
@@ -127,7 +128,9 @@ class MainWindow(QMainWindow):
         layout.addLayout(switch_row)
 
         self.stack = QStackedWidget()
-        self.session_view = SessionView()
+        # Injected, not constructed here: MainWindow owns the controller's lifetime (the launch
+        # rule and the File menu drive the same instance the cockpit is bound to).
+        self.session_view = SessionView(self.session_controller)
         self.library_view = LibraryView()
         self.stack.addWidget(self.session_view)  # index 0 == SESSION
         self.stack.addWidget(self.library_view)  # index 1 == LIBRARY
@@ -149,6 +152,7 @@ class MainWindow(QMainWindow):
 
     def _connect_controller(self) -> None:
         library = self.library_view
+        self.session_view.status_message.connect(self.statusBar().showMessage)
         self.controller.state_changed.connect(library.image_viewer.update_from_state)
         self.controller.state_changed.connect(self._update_metrics)
         self.controller.state_changed.connect(library.histogram.update_from_state)
@@ -219,20 +223,42 @@ class MainWindow(QMainWindow):
     def _route_image_path(self, path: str) -> None:
         """Send an incoming image to the active mode's intake (drop target or Import Shot).
 
-        Library mode loads it straight into the analysis workspace, as before.
-        Session mode hands it to the session's shot queue; Phase 6 replaces this
-        with the full cockpit drop UX (grind-setting prompt, calibration gate).
+        Library mode loads it straight into the analysis workspace, as before. Session mode
+        hands it to the cockpit's intake rather than straight to ``submit_shot``: the
+        grind-setting prompt and the uncalibrated-session gate both live there.
         """
         if self.stack.currentIndex() == LIBRARY:
             self._load_image_path(path)
             return
-        try:
-            self.session_controller.submit_shot(path)
-        except RuntimeError as exc:
-            self._show_error(str(exc))
+        self.session_view.receive_image(path)
 
     def _new_session(self) -> None:
-        self.statusBar().showMessage("New Session dialog is not available yet")
+        dialog = NewSessionDialog(self._list_grinders_with_burr_sets(), parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dialog.values()
+        try:
+            self.session_controller.start_session(
+                values.burr_set_id,
+                bean=values.bean,
+                notes=values.notes,
+                target_d50_um=values.target_d50_um,
+                target_tolerance_um=values.target_tolerance_um,
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed create must not leave a half-switched UI
+            self._show_error(str(exc))
+            return
+        self._set_mode(SESSION)
+        if values.watch_folder:
+            # Deliberately not passed to start_session: that persists the folder without
+            # installing a watcher, so a bad path would leave the header claiming to watch a
+            # folder nothing is watching. enable_watch persists only on success.
+            try:
+                self.session_controller.enable_watch(values.watch_folder)
+            except (RuntimeError, ValueError) as exc:
+                self._show_error(str(exc))
+                return
+        self.statusBar().showMessage("Session started")
 
     def _import_shot(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
@@ -427,6 +453,13 @@ class MainWindow(QMainWindow):
     def _list_grinders(self) -> list[Grinder]:
         with session_scope(self.controller.session_factory) as session:
             return repository.list_grinders(session)
+
+    def _list_grinders_with_burr_sets(self) -> list[Grinder]:
+        """Grinders with ``burr_sets`` eagerly loaded — the rows outlive the session scope, so a
+        lazy load in ``NewSessionDialog`` would raise ``DetachedInstanceError``."""
+        with session_scope(self.controller.session_factory) as session:
+            stmt = select(Grinder).options(selectinload(Grinder.burr_sets)).order_by(Grinder.name)
+            return list(session.scalars(stmt))
 
     def _list_burr_sets(self) -> list[BurrSet]:
         with session_scope(self.controller.session_factory) as session:

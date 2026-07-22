@@ -86,6 +86,11 @@ class InspectDrawer(QWidget):
         self.erase_button.setCheckable(True)
         self.erase_button.clicked.connect(self._on_erase_clicked)
         tools.addWidget(self.erase_button)
+
+        self.tools_hint_label = QLabel()
+        self.tools_hint_label.setObjectName("MetricTag")
+        self.tools_hint_label.setVisible(False)
+        tools.addWidget(self.tools_hint_label)
         tools.addStretch(1)
         layout.addLayout(tools)
 
@@ -141,6 +146,34 @@ class InspectDrawer(QWidget):
             self.viewer.set_image(image)
         self._set_tool_mode(ViewerMode.IDLE)
         self.show()
+
+    @property
+    def current_run_id(self) -> int | None:
+        """The run this drawer is currently open for, or ``None`` when closed.
+
+        Read by the cockpit so the tool signals below (``region_selected`` / ``erase_requested``,
+        which carry only geometry) can be attributed to a run without the caller keeping its own
+        shadow copy of this state and risking drift.
+        """
+        return self._run_id
+
+    def set_detection_tools_enabled(self, enabled: bool, *, hint: str = "") -> None:
+        """Enable or disable the region/erase tools, with an optional explanatory ``hint``.
+
+        Detection geometry is not persisted with a run (see the module docstring), so whether
+        these tools have anything to operate on depends on data the *caller* holds, not on the
+        run: the cockpit keeps a small cache of ``AnalysisState``s for shots analyzed this
+        session and enables the tools only when this run's is still in it. Disabling drops the
+        viewer back to ``IDLE`` first, so a tool left active on the previous run cannot linger
+        as a live mode with its button greyed out — the "looks armed but does nothing" state
+        this method exists to prevent.
+        """
+        if not enabled:
+            self._set_tool_mode(ViewerMode.IDLE)
+        self.region_button.setEnabled(enabled)
+        self.erase_button.setEnabled(enabled)
+        self.tools_hint_label.setText(hint)
+        self.tools_hint_label.setVisible(bool(hint))
 
     def closeEvent(self, event) -> None:  # noqa: ANN001 - Qt override signature
         self._run_id = None

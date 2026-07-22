@@ -34,7 +34,24 @@ session it was submitted under, and is never re-attributed to a new one.
 Signal-accounting invariant: every path that emits ``shot_queued`` eventually
 emits exactly one terminal signal (``shot_finished`` or ``shot_failed``).
 Discarded shots go out as ``shot_failed`` via :meth:`_discard_queued`, so a UI
-tracking queue depth can decrement on the terminal signals alone.
+tracking queue depth can decrement on the terminal signals alone. Every discard
+reason is built from ``constants.QUEUED_SHOT_DISCARDED_MARKER`` (the distinct
+prefix says *which* discard it was; the shared substring is what
+``ShotRail.mark_failed`` matches on to render a muted ``discarded`` chip instead
+of an alarming ``error`` one) — one string owned in one place, so the producer
+here and the consumer there cannot drift apart.
+
+``shot_analyzed`` companion signal: ``shot_finished`` carries the persisted
+``SavedRun``, which holds summary metrics and a binned ``psd_json`` but *not*
+raw cluster geometry. A cockpit that wants to draw a detection overlay needs the
+``AnalysisState`` itself, so the success path emits ``shot_analyzed(run_id,
+state)`` immediately *before* ``shot_finished``. It is explicitly NOT a terminal
+signal — it fires only on success and never on failure, so queue-depth
+accounting must keep counting ``shot_finished``/``shot_failed`` alone. Emitting
+it first leaves ``shot_finished`` as the last word on a shot, and means a
+consumer reacting to ``shot_finished`` already has the state cached. The worker
+never touches the state again after emitting it (see ``AnalysisWorker``), so
+retaining it here is safe.
 
 Watch-folder dedup invariant (``_watch_seen`` vs. ``_processed``): ``_processed``
 holds only *successfully completed* shots (Phase 3 moved it to the success path
@@ -71,7 +88,7 @@ from groundscope.core.state import AnalysisParams
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import Session as SessionModel
-from groundscope.qt.constants import IMAGE_SUFFIXES
+from groundscope.qt.constants import IMAGE_SUFFIXES, QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.run_lifecycle import (
     SavedRun,
     apply_data_dir_env,
@@ -138,6 +155,7 @@ class SessionController(QObject):
     shot_finished = Signal(object)  # SavedRun
     shot_failed = Signal(str, str)  # (image_path, error message)
     shot_queued = Signal(str)  # image path enqueued while busy
+    shot_analyzed = Signal(int, object)  # (run id, AnalysisState) — NOT terminal; see module docstring
     needs_calibration = Signal(str)  # image path that arrived before calibration
     watch_folder_changed = Signal(object)  # new watch folder (str), or None when disabled
     watch_folder_lost = Signal(str)  # a watched folder vanished (unmounted/deleted)
@@ -197,6 +215,7 @@ class SessionController(QObject):
         burr_set_id: int,
         *,
         bean: str | None = None,
+        notes: str | None = None,
         target_d50_um: float | None = None,
         target_tolerance_um: float | None = None,
         watch_folder: str | None = None,
@@ -206,6 +225,7 @@ class SessionController(QObject):
                 session,
                 int(burr_set_id),
                 bean=bean,
+                notes=notes,
                 target_d50_um=target_d50_um,
                 target_tolerance_um=target_tolerance_um,
                 watch_folder=watch_folder,
@@ -215,7 +235,7 @@ class SessionController(QObject):
             _ = (row.id, row.burr_set_id)
         # Queued shots were submitted under the outgoing session; switching away
         # abandons them rather than re-attributing them to the new one.
-        self._discard_queued("Session changed; queued shot discarded")
+        self._discard_queued(f"Session changed; {QUEUED_SHOT_DISCARDED_MARKER}")
         self._stop_watcher()  # a fresh session starts with no live watcher of its own
         self._active = row
         self._pixel_scale = None  # a new session is uncalibrated
@@ -231,7 +251,7 @@ class SessionController(QObject):
             pixel_scale = row.pixel_scale
             params = self._params_from_session(row)
             watch_folder = row.watch_folder
-        self._discard_queued("Session changed; queued shot discarded")
+        self._discard_queued(f"Session changed; {QUEUED_SHOT_DISCARDED_MARKER}")
         self._stop_watcher()  # drop the outgoing session's watcher before swapping
         self._active = row
         self._pixel_scale = pixel_scale
@@ -262,7 +282,7 @@ class SessionController(QObject):
         # Queued shots belong to the session just ended and there is no calibration
         # left to dispatch them with. A shot already in flight still completes and
         # is saved under its dispatch-time session.
-        self._discard_queued("Session ended; queued shot discarded")
+        self._discard_queued(f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}")
         # Stop watching, but do NOT persist watch_folder=None on the row being
         # ended: a resumed session must still know which folder to re-watch, so
         # this calls _stop_watcher() directly rather than the persisting
@@ -508,7 +528,7 @@ class SessionController(QObject):
         if self._active is None or self._params is None:
             # Defensive: the session lifecycle methods already discard the queue,
             # so this should be unreachable. Drop rather than dispatch with no params.
-            self._discard_queued("No calibrated session; queued shot discarded")
+            self._discard_queued(f"No calibrated session; {QUEUED_SHOT_DISCARDED_MARKER}")
             return
         path = self._queue.pop(0)  # FIFO
         self._busy = True
@@ -555,6 +575,9 @@ class SessionController(QObject):
             self.shot_failed.emit(path, str(exc))
         else:
             self._processed.add(path)  # only a completed shot counts as processed
+            # Non-terminal companion, emitted first so a shot_finished consumer already has
+            # the detection geometry cached (see the module docstring's shot_analyzed note).
+            self.shot_analyzed.emit(saved.id, state)
             self.shot_finished.emit(saved)
         finally:
             self._finish_shot()

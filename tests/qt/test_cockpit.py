@@ -1,0 +1,999 @@
+"""Phase 6c Session Cockpit assembly + wiring tests.
+
+Offscreen, in-memory DB. Two flavours of run data are used deliberately:
+
+* Where the test is about the *pipeline* (a shot actually analyzing and persisting), it runs the
+  real ``SessionController`` over the small synthetic two-circles image with ``quick=True`` and
+  ``pixel_scale=10.0`` — the same calibration constants ``tests/qt/test_session_controller.py``
+  uses, which detect exactly 2 clusters fast.
+* Where the test is about *presentation* (a resumed session repopulating, a chart dropping an
+  excluded run), runs are written straight to the DB with ``repository.create_run``. Running
+  detection to produce them would be several seconds of nothing the test is asserting on.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session, sessionmaker
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pytestqt")
+
+from PySide6.QtCore import QMimeData, QPointF, Qt, QThreadPool, QUrl
+from PySide6.QtGui import QDropEvent
+from PySide6.QtWidgets import QDialog
+
+from groundscope.data import repository
+from groundscope.data.db import session_scope
+from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
+from groundscope.qt.dialogs.calibration_sheet import CalibrationValues
+from groundscope.qt.session_controller import SessionController
+from groundscope.qt.session_view import SessionView
+
+_CALIBRATION_PARAMS = {
+    "quick": True,
+    "min_surface": 3.0,
+    "max_cluster_axis": 100.0,
+    "min_roundness": 0.0,
+    "reference_threshold": 0.4,
+    "maxcost": 0.35,
+}
+_CALIBRATION_THRESHOLD = 58.8
+_CALIBRATION_PIXEL_SCALE = 10.0
+
+_PSD = {"edges_um": [100.0, 200.0, 400.0], "mass_frac": [0.4, 0.6]}
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+@pytest.fixture()
+def burr_set_id(session_factory: sessionmaker[Session]) -> int:
+    with session_scope(session_factory) as session:
+        grinder = repository.create_grinder(session, "Niche Zero")
+        burr_set = repository.create_burr_set(session, grinder.id, "Mazzer 63mm")
+        return burr_set.id
+
+
+@pytest.fixture()
+def good_image(tmp_path, synthetic_two_circles_image) -> str:
+    path = tmp_path / "shot.png"
+    synthetic_two_circles_image.save(path)
+    return str(path)
+
+
+@pytest.fixture()
+def second_good_image(tmp_path, synthetic_two_circles_image) -> str:
+    path = tmp_path / "shot2.png"
+    synthetic_two_circles_image.save(path)
+    return str(path)
+
+
+@pytest.fixture()
+def controller(session_factory, data_dir) -> SessionController:
+    thread_pool = QThreadPool()
+    thread_pool.setMaxThreadCount(1)
+    return SessionController(session_factory=session_factory, thread_pool=thread_pool)
+
+
+@pytest.fixture()
+def view(qtbot, controller) -> SessionView:
+    widget = SessionView(controller)
+    qtbot.addWidget(widget)
+    widget.resize(1200, 800)
+    widget.show()
+    return widget
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def _calibrate(ctrl: SessionController) -> None:
+    ctrl.recalibrate(
+        pixel_scale=_CALIBRATION_PIXEL_SCALE,
+        threshold=_CALIBRATION_THRESHOLD,
+        params_json=dict(_CALIBRATION_PARAMS),
+    )
+
+
+def _accept_prompt(qtbot, view: SessionView, value: str) -> None:
+    qtbot.keyClicks(view.grind_prompt.edit, value)
+    qtbot.keyClick(view.grind_prompt.edit, Qt.Key.Key_Return)
+
+
+def _line_count(chart) -> int:
+    """Total plotted lines across the chart's axes (the empty state plots none)."""
+    return sum(len(ax.lines) for ax in chart._figure.axes)
+
+
+#: A synthesized ``QDropEvent`` holds a *borrowed* pointer to its ``QMimeData`` (in a real drag,
+#: the drag source owns it and outlives the drop). Letting either fall out of scope while Qt is
+#: still dispatching the event segfaults, so both are pinned here for the module's lifetime.
+_DROP_KEEPALIVE: list = []
+
+
+def _drop_event(path: str) -> QDropEvent:
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path)])
+    event = QDropEvent(
+        QPointF(10.0, 10.0),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    _DROP_KEEPALIVE.extend((mime, event))
+    return event
+
+
+def _persist_run(session_factory, burr_set_id, session_id, **fields):
+    defaults = dict(
+        image_path="/nonexistent/shot.png",
+        thumbnail_path=None,
+        captured_at=datetime(2026, 7, 20, 12, 0, 0),
+        grind_setting="6.0",
+        d50_um=400.0,
+        span=1.5,
+        n_particles=12,
+        psd_json=dict(_PSD),
+        session_id=session_id,
+        excluded=False,
+    )
+    defaults.update(fields)
+    with session_scope(session_factory) as session:
+        run = repository.create_run(session, burr_set_id=burr_set_id, **defaults)
+        return run.id
+
+
+class _FakeCalibrationSheet:
+    """Stands in for ``CalibrationSheet``: no reference line to draw, a known result."""
+
+    result = QDialog.DialogCode.Accepted
+    opened: list = []
+
+    def __init__(self, image, *, initial_threshold=None, initial_params=None, parent=None):
+        type(self).opened.append(image)
+
+    def exec(self):
+        return type(self).result
+
+    def values(self) -> CalibrationValues:
+        return CalibrationValues(
+            pixel_scale=_CALIBRATION_PIXEL_SCALE,
+            threshold=_CALIBRATION_THRESHOLD,
+            params_json=dict(_CALIBRATION_PARAMS),
+        )
+
+
+@pytest.fixture()
+def fake_sheet(monkeypatch):
+    from groundscope.qt import session_view as module
+
+    _FakeCalibrationSheet.result = QDialog.DialogCode.Accepted
+    _FakeCalibrationSheet.opened = []
+    monkeypatch.setattr(module, "CalibrationSheet", _FakeCalibrationSheet)
+    return _FakeCalibrationSheet
+
+
+# ---------------------------------------------------------------------------
+# 6c.2 — assembly
+# ---------------------------------------------------------------------------
+def test_cockpit_builds_all_four_regions_with_the_drawer_hidden(view):
+    assert view.header.isVisible()
+    assert view.chart_row.isVisible()
+    assert view.psd_chart.isVisible()
+    assert view.trend_chart.isVisible()
+    assert view.rail.isVisible()
+    assert view.footer.isVisible()
+    # The drawer is an overlay, not a layout row: present as a child, but not shown yet.
+    assert view.drawer.parent() is view
+    assert not view.drawer.isVisible()
+    # Inactive cockpit: the grind prompt only appears when a shot needs a setting.
+    assert not view.grind_prompt.isVisible()
+
+
+def test_trend_chart_gets_the_dominant_share_of_the_chart_row(view):
+    psd_width, trend_width = view.chart_row.sizes()
+    assert trend_width > psd_width
+
+
+def test_drawer_overlay_is_positioned_over_the_chart_row_at_about_80_percent(view, controller, burr_set_id, tmp_path):
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.rail.chip_clicked.emit(run_id)
+
+    row = view.chart_row.geometry()
+    drawer = view.drawer.geometry()
+    assert view.drawer.isVisible()
+    assert drawer.width() == row.width()
+    assert drawer.height() == pytest.approx(row.height() * 0.8, abs=2)
+    # Anchored to the bottom of the chart row (it slides up from the rail).
+    assert drawer.bottom() == pytest.approx(row.bottom(), abs=2)
+
+
+def test_drawer_overlay_follows_a_resize(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.rail.chip_clicked.emit(run_id)
+
+    view.resize(900, 600)
+    row = view.chart_row.geometry()
+    assert view.drawer.geometry().width() == row.width()
+    assert view.drawer.geometry().height() == pytest.approx(row.height() * 0.8, abs=2)
+
+
+# ---------------------------------------------------------------------------
+# 6c.3 — shot flow
+# ---------------------------------------------------------------------------
+def test_dropping_an_image_arms_the_grind_prompt(view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.dropEvent(_drop_event(good_image))
+
+    assert view.grind_prompt.isVisible()
+
+
+def test_accepting_the_grind_prompt_persists_that_setting(qtbot, view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.5")
+
+    saved = blocker.args[0]
+    assert saved.grind_setting == "6.5"
+    assert not view.grind_prompt.isVisible()
+
+
+def test_dismissing_the_grind_prompt_persists_null_and_the_chip_shows_question_mark(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """Spec §6: a dismissed prompt saves the run with a NULL setting rather than blocking it."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        qtbot.keyClick(view.grind_prompt.edit, Qt.Key.Key_Escape)
+
+    saved = blocker.args[0]
+    assert saved.grind_setting is None
+    assert view.rail._chips[saved.id]._setting_label.text() == "?"
+
+
+def test_skip_button_dismisses_the_prompt_too(qtbot, view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        view.grind_prompt.skip_button.click()
+
+    assert blocker.args[0].grind_setting is None
+
+
+def test_prompt_prefills_with_the_last_accepted_value(qtbot, view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000):
+        _accept_prompt(qtbot, view, "7.25")
+
+    view.receive_image(good_image)
+    assert view.grind_prompt.edit.text() == "7.25"
+
+
+def test_a_second_image_arriving_mid_prompt_is_prompted_after_the_first_resolves(
+    qtbot, view, controller, burr_set_id, good_image, second_good_image
+):
+    """Neither image may be stranded: the prompt queue is FIFO, one prompt at a time."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    view.receive_image(second_good_image)
+    assert view.grind_prompt.isVisible()
+
+    finished: list = []
+    controller.shot_finished.connect(finished.append)
+
+    _accept_prompt(qtbot, view, "1")
+    assert view.grind_prompt.isVisible()  # re-armed for the second image
+    _accept_prompt(qtbot, view, "2")
+
+    qtbot.waitUntil(lambda: len(finished) == 2, timeout=20000)
+    assert sorted(run.grind_setting for run in finished) == ["1", "2"]
+    assert not view.grind_prompt.isVisible()
+
+
+def test_uncalibrated_session_opens_the_calibration_sheet_and_the_shot_then_completes(
+    qtbot, view, controller, burr_set_id, good_image, fake_sheet, session_factory
+):
+    session = controller.start_session(burr_set_id)  # deliberately NOT calibrated
+    assert controller._pixel_scale is None
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+
+    assert len(fake_sheet.opened) == 1  # the sheet saw the dropped image
+    assert controller._pixel_scale == _CALIBRATION_PIXEL_SCALE
+    assert blocker.args[0].session_id == session.id
+    with session_scope(session_factory) as db:
+        assert len(repository.session_runs(db, session.id)) == 1
+
+
+def test_cancelling_calibration_discards_the_shot_and_leaves_the_session_uncalibrated(
+    qtbot, view, controller, burr_set_id, good_image, fake_sheet, session_factory
+):
+    """Spec §6, and it must not be swallowed silently — the user gets told."""
+    session = controller.start_session(burr_set_id)
+    fake_sheet.result = QDialog.DialogCode.Rejected
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+
+    view.receive_image(good_image)
+    _accept_prompt(qtbot, view, "6.0")
+
+    assert controller._pixel_scale is None
+    assert controller.active_session.pixel_scale is None
+    with session_scope(session_factory) as db:
+        assert repository.session_runs(db, session.id, include_excluded=True) == []
+    assert any("alibrat" in message for message in messages)
+
+
+# ---------------------------------------------------------------------------
+# 6c.4 — controller → view wiring
+# ---------------------------------------------------------------------------
+def test_shot_finished_adds_a_rail_chip_and_redraws_both_charts(qtbot, view, controller, burr_set_id, good_image):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    assert _line_count(view.psd_chart) == 0
+    assert _line_count(view.trend_chart) == 0
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+
+    run_id = blocker.args[0].id
+    assert run_id in view.rail._chips
+    assert view.rail._chips[run_id].property("state") == "ok"
+    assert _line_count(view.psd_chart) == 1
+    assert _line_count(view.trend_chart) == 1
+
+
+def test_charts_and_rail_refresh_issues_exactly_one_repository_query(view, controller, burr_set_id, monkeypatch):
+    """One query feeds the PSD chart, the trend chart and the rail — not three."""
+    from groundscope.qt import session_view as module
+
+    controller.start_session(burr_set_id)
+    _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+
+    calls: list[int] = []
+    real = module.repository.session_runs
+
+    def counting(session, session_id, **kwargs):
+        calls.append(session_id)
+        return real(session, session_id, **kwargs)
+
+    monkeypatch.setattr(module.repository, "session_runs", counting)
+    view.refresh()
+
+    assert len(calls) == 1
+
+
+def test_queued_then_started_then_finished_walks_one_chip_through_its_states(
+    qtbot, view, controller, burr_set_id, good_image, second_good_image
+):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    _accept_prompt(qtbot, view, "1")
+    # First shot is already in flight, so the second one queues.
+    view.receive_image(second_good_image)
+    with qtbot.waitSignal(controller.shot_queued, timeout=15000):
+        _accept_prompt(qtbot, view, "2")
+
+    assert view.rail._chips[second_good_image].property("state") == "queued"
+
+    finished: list = []
+    controller.shot_finished.connect(finished.append)
+    qtbot.waitUntil(lambda: len(finished) == 2, timeout=20000)
+    assert all(chip.property("state") == "ok" for chip in view.rail._chips.values())
+
+
+def test_a_shot_that_never_queued_still_gets_a_chip_when_it_starts(qtbot, view, controller, burr_set_id, good_image):
+    """``shot_queued`` only fires when the queue is busy; the first shot goes straight to
+    ``shot_started`` and must still be represented in the rail."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_started, timeout=15000):
+        _accept_prompt(qtbot, view, "6.0")
+
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+
+
+def test_discarded_shot_renders_as_discarded_not_error(
+    qtbot, view, controller, burr_set_id, good_image, second_good_image
+):
+    """A queued shot dropped by End Session is muted ``discarded``, never alarming ``error``.
+
+    Sampled from a probe connected *after* the view's own slot, so it observes the chip right
+    after the view handled ``shot_failed``. That is deliberate: ``end_session`` emits
+    ``session_changed(None)`` immediately afterwards, and clearing to an inactive cockpit
+    rebuilds the rail — so the chip is real but short-lived, and the status message (asserted
+    below) is what carries the news past the teardown.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    _accept_prompt(qtbot, view, "1")
+    view.receive_image(second_good_image)
+    with qtbot.waitSignal(controller.shot_queued, timeout=15000):
+        _accept_prompt(qtbot, view, "2")
+    assert view.rail._chips[second_good_image].property("state") == "queued"
+
+    observed: list[tuple[str, str]] = []
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    controller.shot_failed.connect(
+        lambda path, reason: observed.append((reason, view.rail._chips[path].property("state")))
+    )
+    controller.end_session()
+
+    assert len(observed) == 1
+    reason, state = observed[0]
+    assert QUEUED_SHOT_DISCARDED_MARKER in reason
+    assert state == "discarded"
+    assert any(QUEUED_SHOT_DISCARDED_MARKER in message for message in messages)
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000):
+        pass
+
+
+def test_failed_shot_renders_as_error_and_retry_resubmits(qtbot, view, controller, burr_set_id, tmp_path):
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a real image")
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(str(broken))
+    with qtbot.waitSignal(controller.shot_failed, timeout=15000):
+        _accept_prompt(qtbot, view, "6.0")
+
+    assert view.rail._chips[str(broken)].property("state") == "error"
+
+    with qtbot.waitSignal(controller.shot_started, timeout=15000) as blocker:
+        view.rail.retry_requested.emit(str(broken))
+    assert blocker.args[0] == str(broken)
+
+    with qtbot.waitSignal(controller.shot_failed, timeout=15000):
+        pass
+
+
+def test_session_changed_updates_header_and_target(view, controller, burr_set_id):
+    controller.start_session(burr_set_id, bean="Ethiopia", target_d50_um=400.0, target_tolerance_um=50.0)
+
+    assert "Niche Zero" in view.header.summary_label.text()
+    assert "Mazzer 63mm" in view.header.summary_label.text()
+    assert "Ethiopia" in view.header.summary_label.text()
+    assert view.header.target_label.text() == "400 ± 50 µm"
+    assert view.rail._target == (400.0, 50.0)
+
+
+def test_ending_the_session_clears_to_an_inactive_cockpit(view, controller, burr_set_id, monkeypatch):
+    controller.start_session(burr_set_id)
+    _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.refresh()
+    assert _line_count(view.psd_chart) == 1
+
+    controller.end_session()
+
+    assert view.header.summary_label.text() == "No active session"
+    assert _line_count(view.psd_chart) == 0
+    assert _line_count(view.trend_chart) == 0
+    assert view.rail._chips == {}
+
+
+def test_watch_folder_changed_syncs_the_header_without_re_emitting_watch_toggled(
+    qtbot, view, controller, burr_set_id, tmp_path
+):
+    """``set_watch_state`` (not ``setChecked``) is the programmatic path — a re-emitted
+    ``watch_toggled`` would bounce straight back into ``enable_watch``."""
+    controller.start_session(burr_set_id)
+    folder = tmp_path / "watched"
+    folder.mkdir()
+
+    with qtbot.assertNotEmitted(view.header.watch_toggled):
+        controller.enable_watch(str(folder))
+
+    assert view.header.watch_toggle.isChecked()
+    assert "watched" in view.footer.text()
+
+
+def test_watch_folder_lost_reports_it_and_flips_the_header_off(qtbot, view, controller, burr_set_id, tmp_path):
+    controller.start_session(burr_set_id)
+    folder = tmp_path / "gone"
+    folder.mkdir()
+    controller.enable_watch(str(folder))
+
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+    controller.watch_folder_lost.emit(str(folder))
+
+    assert not view.header.watch_toggle.isChecked()
+    assert any("gone" in message for message in messages)
+    assert "watching" not in view.footer.text()
+
+
+def test_toggling_watch_on_picks_a_folder_and_enables_the_watch(view, controller, burr_set_id, tmp_path, monkeypatch):
+    from groundscope.qt import session_view as module
+
+    controller.start_session(burr_set_id)
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+    monkeypatch.setattr(module.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(folder)))
+
+    view.header.watch_toggle.click()
+
+    assert controller.active_session.watch_folder == str(folder)
+    assert view.header.watch_toggle.isChecked()
+
+
+def test_cancelling_the_watch_folder_picker_leaves_the_toggle_off(view, controller, burr_set_id, monkeypatch):
+    from groundscope.qt import session_view as module
+
+    controller.start_session(burr_set_id)
+    monkeypatch.setattr(module.QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
+
+    view.header.watch_toggle.click()
+
+    assert not view.header.watch_toggle.isChecked()
+    assert controller.active_session.watch_folder is None
+
+
+def test_toggling_watch_off_disables_it(view, controller, burr_set_id, tmp_path):
+    controller.start_session(burr_set_id)
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+    controller.enable_watch(str(folder))
+
+    view.header.watch_toggle.click()  # now checked → clicking unchecks
+
+    assert controller.active_session.watch_folder is None
+    assert not view.header.watch_toggle.isChecked()
+
+
+def test_end_session_button_confirms_before_ending(view, controller, burr_set_id, monkeypatch):
+    from groundscope.qt import session_view as module
+
+    controller.start_session(burr_set_id)
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        staticmethod(lambda *a, **k: module.QMessageBox.StandardButton.No),
+    )
+    view.header.end_session_button.click()
+    assert controller.active_session is not None
+
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        staticmethod(lambda *a, **k: module.QMessageBox.StandardButton.Yes),
+    )
+    view.header.end_session_button.click()
+    assert controller.active_session is None
+
+
+def test_recalibrate_chip_opens_the_sheet_on_the_most_recent_shot(
+    qtbot, view, controller, burr_set_id, good_image, fake_sheet
+):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000):
+        _accept_prompt(qtbot, view, "6.0")
+
+    view.header.calibration_chip.click()
+
+    assert len(fake_sheet.opened) == 1
+    assert controller.active_session.threshold == _CALIBRATION_THRESHOLD
+
+
+def test_recalibrate_without_any_shot_reports_instead_of_opening_the_sheet(view, controller, burr_set_id, fake_sheet):
+    controller.start_session(burr_set_id)
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+
+    view.header.calibration_chip.click()
+
+    assert fake_sheet.opened == []
+    assert messages
+
+
+# ---------------------------------------------------------------------------
+# Inspect drawer wiring + 6c.5 overlay cache
+# ---------------------------------------------------------------------------
+def test_chip_clicked_opens_the_drawer_for_that_run(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.refresh()
+
+    view.rail._chips[run_id].clicked.emit()
+
+    assert view.drawer.isVisible()
+    assert view.drawer.current_run_id == run_id
+
+
+def test_drawer_for_a_run_with_no_cached_state_disables_the_detection_tools(view, controller, burr_set_id):
+    """6c.5: raw cluster geometry is not persisted, so a resumed/evicted run has no overlay."""
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.refresh()
+
+    view.rail.chip_clicked.emit(run_id)
+
+    assert not view.drawer.region_button.isEnabled()
+    assert not view.drawer.erase_button.isEnabled()
+    assert view.drawer.tools_hint_label.isVisible()
+    assert "e-analyz" in view.drawer.tools_hint_label.text()
+
+
+def test_drawer_for_a_run_analyzed_this_session_enables_the_tools_and_draws_the_overlay(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+
+    assert view.drawer.region_button.isEnabled()
+    assert view.drawer.erase_button.isEnabled()
+    assert not view.drawer.tools_hint_label.isVisible()
+    assert len(view.drawer.viewer._cluster_items) == 2  # the two synthetic circles
+
+
+def test_overlay_state_cache_is_bounded_to_three_runs(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    for run_id in range(1, 6):
+        controller.shot_analyzed.emit(run_id, object())
+
+    assert list(view._overlay_states) == [3, 4, 5]
+
+
+def test_switching_sessions_drops_the_overlay_cache_but_excluding_a_run_does_not(
+    view, controller, burr_set_id, session_factory
+):
+    """``exclude_run``/``reanalyze_run`` re-emit ``session_changed`` for the *same* session;
+    treating that as a session switch would silently disable the drawer's tools."""
+    session = controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, session.id)
+    controller.shot_analyzed.emit(run_id, object())
+
+    controller.exclude_run(run_id)
+    assert run_id in view._overlay_states
+
+    controller.start_session(burr_set_id)
+    assert view._overlay_states == {}
+
+
+def test_excluding_a_run_greys_the_chip_and_drops_it_from_both_charts(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    session_id = controller.active_session.id
+    kept = _persist_run(controller.session_factory, burr_set_id, session_id, grind_setting="5.0")
+    dropped = _persist_run(
+        controller.session_factory,
+        burr_set_id,
+        session_id,
+        grind_setting="7.0",
+        captured_at=datetime(2026, 7, 20, 13, 0, 0),
+    )
+    view.refresh()
+    assert _line_count(view.psd_chart) == 2
+
+    view.rail.chip_clicked.emit(dropped)
+    view.drawer.exclude_button.setChecked(True)
+
+    assert view.rail._chips[dropped].property("excluded") is True
+    assert view.rail._chips[kept].property("excluded") is False
+    assert _line_count(view.psd_chart) == 1  # excluded run is gone from the overlay
+    trend_x = view.trend_chart._figure.axes[0].lines[0].get_xdata()
+    assert list(trend_x) == [5.0]
+
+
+def test_un_excluding_a_run_restores_it_to_the_charts(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id, excluded=True)
+    view.refresh()
+    assert _line_count(view.psd_chart) == 0
+
+    view.rail.chip_clicked.emit(run_id)
+    view.drawer.exclude_button.setChecked(False)
+
+    assert _line_count(view.psd_chart) == 1
+    assert view.rail._chips[run_id].property("excluded") is False
+
+
+def test_editing_the_grind_setting_persists_it_and_reflows_the_trend_axis(
+    view, controller, burr_set_id, session_factory
+):
+    """The trend chart's x-axis switches to shot order the moment one setting is unparseable."""
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.refresh()
+    assert view.trend_chart._figure.axes[0].get_xlabel() == "Grind Setting"
+
+    view.rail.chip_clicked.emit(run_id)
+    view.drawer.grind_setting_edit.setText("coarse-ish")
+    view.drawer.grind_setting_edit.editingFinished.emit()
+
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id).grind_setting == "coarse-ish"
+    assert view.trend_chart._figure.axes[0].get_xlabel() == "Shot (order)"
+
+
+def test_reanalyze_from_the_drawer_reaches_the_controller(
+    qtbot, view, controller, burr_set_id, good_image, session_factory
+):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    view.drawer.params_form.min_surface_spin.setValue(4.0)
+    view.drawer.reanalyze_button.click()
+
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id).params_json["min_surface"] == 4.0
+
+
+def test_erasing_particles_updates_the_overlay_and_the_persisted_metrics(
+    qtbot, view, controller, burr_set_id, good_image, session_factory
+):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    assert len(view.drawer.viewer._cluster_items) == 2
+
+    # Erase around the first synthetic circle (image coords (25, 25)).
+    view.drawer.erase_requested.emit(25.0, 25.0, 12.0)
+
+    assert len(view.drawer.viewer._cluster_items) == 1
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id).n_particles == 1
+
+
+def test_closing_the_drawer_forgets_its_run(view, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    view.refresh()
+
+    view.rail.chip_clicked.emit(run_id)
+    view.drawer.close_button.click()
+
+    assert not view.drawer.isVisible()
+    assert view.drawer.current_run_id is None
+
+
+# ---------------------------------------------------------------------------
+# 6c.6 — resume
+# ---------------------------------------------------------------------------
+def test_resumed_session_repopulates_header_charts_and_rail(view, controller, burr_set_id, session_factory):
+    with session_scope(session_factory) as db:
+        session = repository.create_session(
+            db, burr_set_id, bean="Kenya", target_d50_um=400.0, target_tolerance_um=50.0, pixel_scale=10.0
+        )
+        session_id = session.id
+    base = datetime(2026, 7, 20, 12, 0, 0)
+    for index in range(3):
+        _persist_run(
+            session_factory,
+            burr_set_id,
+            session_id,
+            grind_setting=str(5 + index),
+            captured_at=base + timedelta(minutes=index),
+        )
+
+    controller.resume_session(session_id)
+
+    assert "Kenya" in view.header.summary_label.text()
+    assert view.header.calibration_chip.property("calibrated") is True
+    assert _line_count(view.psd_chart) == 3
+    assert len(view.rail._chips) == 3
+    assert view.rail._target == (400.0, 50.0)
+
+
+def test_no_active_session_reports_instead_of_swallowing_a_dropped_image(view, controller, good_image):
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+
+    view.receive_image(good_image)
+
+    assert not view.grind_prompt.isVisible()
+    assert messages
+
+
+# ---------------------------------------------------------------------------
+# 6c.6 — MainWindow integration
+# ---------------------------------------------------------------------------
+class _FakeNewSessionDialog:
+    values_to_return: Any = None
+
+    def __init__(self, grinders=None, *, selected_burr_set_id=None, parent=None):
+        type(self).grinders_seen = list(grinders or [])
+
+    def exec(self):
+        return QDialog.DialogCode.Accepted
+
+    def values(self):
+        return type(self).values_to_return
+
+
+@pytest.fixture()
+def window(qtbot, session_factory, data_dir):
+    from groundscope.qt.main_window import MainWindow
+
+    widget = MainWindow(session_factory=session_factory)
+    qtbot.addWidget(widget)
+    widget.resize(1200, 800)
+    return widget
+
+
+def test_new_session_menu_starts_a_session_and_switches_to_session_mode(
+    window, session_factory, burr_set_id, monkeypatch
+):
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+    from groundscope.qt.widgets.mode_switch import SESSION
+
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(
+        burr_set_id=burr_set_id,
+        bean="Ethiopia",
+        target_d50_um=400.0,
+        target_tolerance_um=50.0,
+        notes="first dial-in",
+    )
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    window._new_session()
+
+    session = window.session_controller.active_session
+    assert session is not None
+    assert session.bean == "Ethiopia"
+    assert session.target_d50_um == 400.0
+    assert session.notes == "first dial-in"
+    assert window.stack.currentIndex() == SESSION
+    assert "Ethiopia" in window.session_view.header.summary_label.text()
+
+
+def test_new_session_with_a_watch_folder_actually_starts_watching(window, burr_set_id, tmp_path, monkeypatch):
+    """Persisting the folder without installing a watcher would leave the header claiming to
+    watch a folder nothing is watching."""
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(burr_set_id=burr_set_id, watch_folder=str(folder))
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    window._new_session()
+
+    assert window.session_controller._watcher is not None
+    assert window.session_controller.active_session.watch_folder == str(folder)
+    assert window.session_view.header.watch_toggle.isChecked()
+
+
+def test_new_session_with_an_unusable_watch_folder_leaves_the_toggle_off(window, burr_set_id, tmp_path, monkeypatch):
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(
+        burr_set_id=burr_set_id, watch_folder=str(tmp_path / "nope")
+    )
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    window._new_session()
+
+    assert window.session_controller.active_session is not None
+    assert window.session_controller._watcher is None
+    assert not window.session_view.header.watch_toggle.isChecked()
+
+
+def test_import_shot_in_session_mode_uses_the_cockpit_flow_not_the_library_loader(
+    window, burr_set_id, good_image, monkeypatch
+):
+    from groundscope.qt import main_window as module
+    from groundscope.qt.widgets.mode_switch import SESSION
+
+    window.session_controller.start_session(burr_set_id)
+    window._set_mode(SESSION)
+    monkeypatch.setattr(module.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (good_image, "")))
+    loaded: list[str] = []
+    monkeypatch.setattr(window.controller, "load_image", lambda path: loaded.append(path))
+
+    window._import_shot()
+
+    assert loaded == []  # Library's workspace loader was NOT used
+    # isHidden(), not isVisible(): the window itself is never shown in these tests, and an
+    # unshown ancestor makes every descendant "not visible" regardless of its own state.
+    assert not window.session_view.grind_prompt.isHidden()
+
+
+def test_window_drop_in_session_mode_reaches_the_cockpit(window, burr_set_id, good_image):
+    from groundscope.qt.widgets.mode_switch import SESSION
+
+    window.session_controller.start_session(burr_set_id)
+    window._set_mode(SESSION)
+
+    window.dropEvent(_drop_event(good_image))
+
+    assert not window.session_view.grind_prompt.isHidden()
+
+
+def test_import_shot_in_library_mode_still_loads_into_the_workspace(window, good_image, monkeypatch):
+    from groundscope.qt import main_window as module
+    from groundscope.qt.widgets.mode_switch import LIBRARY
+
+    window._set_mode(LIBRARY)
+    monkeypatch.setattr(module.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (good_image, "")))
+    loaded: list[str] = []
+    monkeypatch.setattr(window.controller, "load_image", lambda path: loaded.append(path))
+
+    window._import_shot()
+
+    assert loaded == [good_image]
+
+
+def test_cockpit_status_messages_reach_the_status_bar(window, burr_set_id):
+    window.session_controller.start_session(burr_set_id)
+    window.session_view.status_message.emit("Session ended")
+    assert window.statusBar().currentMessage() == "Session ended"
+
+
+def test_launch_rule_resume_repopulates_the_cockpit(qtbot, session_factory, data_dir):
+    """The launch rule resumes an active session; its runs must be on screen, not just in the DB."""
+    from groundscope.qt.main_window import MainWindow
+    from groundscope.qt.widgets.mode_switch import SESSION
+
+    with session_scope(session_factory) as db:
+        grinder = repository.create_grinder(db, "Niche Zero")
+        burr_set = repository.create_burr_set(db, grinder.id, "Mazzer 63mm")
+        session = repository.create_session(db, burr_set.id, bean="Kenya", pixel_scale=10.0)
+        burr_set_id, session_id = burr_set.id, session.id
+    _persist_run(session_factory, burr_set_id, session_id)
+
+    window = MainWindow(session_factory=session_factory)
+    qtbot.addWidget(window)
+
+    assert window.stack.currentIndex() == SESSION
+    assert "Kenya" in window.session_view.header.summary_label.text()
+    assert len(window.session_view.rail._chips) == 1
+    assert _line_count(window.session_view.psd_chart) == 1

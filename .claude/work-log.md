@@ -2569,3 +2569,94 @@ abstraction rather than scope creep.
   Gate green: `QT_QPA_PLATFORM=offscreen pytest tests/qt/test_cockpit_interactive.py -v` → 29 passed;
   full suite → 210 passed (181 baseline + 29 new); ruff check + format clean on touched files; golden
   snapshot intact; core/analysis diff empty.
+
+---
+
+[2026-07-22 14:05] - Phase 6c: Session Cockpit assembly & controller wiring
+
+### Context
+Plan steps **6.8** (`SessionView` assembly + wiring) and **6.9** (`tests/qt/test_cockpit.py`) —
+the final Phase 6 dispatch. 6a built the presentation widgets, 6b the interactive ones; this
+assembles them into `SessionView` and wires `SessionController` to everything.
+
+### Actions Taken
+- **6c.1** `groundscope/qt/session_controller.py`: all three `_discard_queued` reasons now build
+  from `constants.QUEUED_SHOT_DISCARDED_MARKER` instead of inline literals (the Minor-3 follow-up
+  the 6b review asked 6c to close). Wording unchanged, so existing assertions still pass.
+- **6c.1+** same file: added `shot_analyzed(int, object)` — a non-terminal companion signal
+  carrying `(run_id, AnalysisState)`, emitted on the success path immediately *before*
+  `shot_finished`. 6c.5's overlay cache needs the `AnalysisState`, and `SavedRun` does not carry
+  cluster geometry. Also added a `notes` passthrough to `start_session` so `NewSessionDialog`'s
+  notes field isn't silently dropped.
+- **6c.2–6c.5** `groundscope/qt/session_view.py`: replaced the placeholder with the real cockpit —
+  `SessionHeader` / `QSplitter(PSD | Trend)` / `GrindSettingPrompt` / `ShotRail` / drop-hint footer,
+  plus `InspectDrawer` as a geometry-managed child overlay over the chart row. Full controller
+  wiring, the non-modal grind prompt, the uncalibrated-session calibration gate, and the bounded
+  3-entry `run_id -> AnalysisState` overlay cache.
+- **6c.6** `groundscope/qt/main_window.py`: `SessionView(self.session_controller)` injection,
+  File ▸ New Session… → `NewSessionDialog` → `start_session` → Session mode, `_route_image_path`
+  now goes through the cockpit intake in Session mode, `status_message` → status bar.
+- `groundscope/qt/run_lifecycle.py`: `loaded_run_from_model` promoted to public API.
+- `groundscope/qt/widgets/inspect_drawer.py`: added `current_run_id` property and
+  `set_detection_tools_enabled(enabled, *, hint=...)` + a hint label.
+- `resources/styles/groundscope.qss`: `QFrame[grindPrompt="true"]`, `QLabel#DropHint`.
+- `tests/qt/test_cockpit.py` (new, 49 tests); `tests/qt/test_session_controller.py` +2 tests
+  (additions only — no existing test modified, so no `test-change-log.md` entry).
+
+### Decisions
+- **One query per refresh.** `SessionView.refresh()` issues a single
+  `repository.session_runs(..., include_excluded=True)` and feeds both charts plus (when
+  rebuilding) the rail. `include_excluded=True` is what lets one query serve all three: excluded
+  runs stay greyed in the rail while the charts filter them out themselves.
+- **`shot_finished` does NOT rebuild the rail** (`rebuild_rail=False`) — `mark_finished` already
+  updated it in place, and `set_runs` would wipe the queued/error chips for other shots.
+- **Prompt queue is FIFO, one prompt at a time.** A burst of arrivals cannot have the second
+  image silently replace the first's pending prompt; every image is eventually submitted.
+- **Grind prompt is a `QFrame` in the layout, not a `QDialog`** (spec §2 "non-modal prompt chip").
+  Empty field on Enter == dismiss == NULL setting (spec §6).
+- **Drawer overlay** is a plain child widget anchored to the *bottom* of the chart row at 80%
+  height, repositioned on `resizeEvent`. No second window to keep on top.
+- **`_chip_paths`** mirrors which paths the view has created a rail chip for. `ShotRail` exposes
+  no "do you have this path" query, and `shot_queued` only fires when the queue is busy — without
+  this, the first shot of a session would reach `shot_started` with no chip to mark.
+- **Overlay cache is cleared on session *identity* change only.** `exclude_run`/`reanalyze_run`
+  re-emit `session_changed` for the same session; treating those as a switch would silently
+  disable the drawer's tools mid-inspection.
+- **Region/erase tools are wired to do real work** when enabled (mutate the cached `AnalysisState`,
+  redraw the overlay, persist recomputed metrics via `run_metrics_payload` + `update_run`), so
+  6c.5's "never present tools that look active but do nothing" holds in the enabled branch too.
+  Region re-detects synchronously, matching `SessionController.reanalyze_run`'s existing
+  user-initiated-not-hot-loop precedent, under a wait cursor.
+- **Watch folder from `NewSessionDialog` goes through `enable_watch`, not `start_session`.**
+  `start_session(watch_folder=...)` persists the folder without installing a watcher, so a bad
+  path would leave the header claiming to watch a folder nothing is watching.
+
+### Issues / Blockers
+- **`discarded` rail chips are transient in production.** Every path that discards a queued shot
+  (`end_session`, `start_session`, `resume_session`) emits `session_changed` immediately
+  afterwards, which rebuilds the rail and destroys the chip. The chip is rendered correctly
+  (verified by a probe connected after the view's slot), but what actually survives for the user
+  is the status-bar message. Flagged for the whole-branch review: if the chip should persist,
+  `ShotRail.set_runs` needs a "keep pending chips" affordance.
+- **Rail rebuild on `session_changed` is coarse.** `exclude_run`/`reanalyze_run` re-emit it, so
+  excluding a run while another shot is in flight destroys the analyzing chip; `mark_finished`
+  then takes its documented fallback branch and logs a warning. Behaviour stays correct (a chip
+  still appears); the log line is noise. Followed the brief's prescribed wiring rather than
+  special-casing.
+- Erase/region edits are not persisted (spec §4 stores no cluster geometry), so a later
+  Re-analyze recomputes from the stored image and drops them — the same semantics Library mode
+  has always had. Recomputed *metrics* are persisted.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 7 (Library mode: tree + detail browser, session nodes, Resume Session, Rename).
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md`: **6.8** and **6.9** marked `[x]`;
+  Phase 6 marked complete. Gate: `pytest tests/qt/ -v` → 154 passed; full suite → 261 passed
+  (210 baseline + 51 new: 49 cockpit + 2 controller); `ruff check .` clean; `ruff format --check`
+  clean on all touched files; golden snapshot intact; `groundscope/core` + `groundscope/analysis`
+  diff empty. Full suite run 6x and the qt subset 3x: 0 failures, 0 occurrences of the known
+  intermittent `FigureCanvasQTAgg already deleted` teardown message.

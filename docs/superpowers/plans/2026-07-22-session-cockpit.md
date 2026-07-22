@@ -383,20 +383,25 @@ grind prompt, calibration sheet, inspect drawer.
   `runs.params_json`; NULL ⇒ session params); editable grind-setting field; "Re-analyze"
   (→ `reanalyze_run`); "Exclude from session" (→ `exclude_run`, chip greys, dropped from trend+overlay).
 
-- [ ] **6.8** `SessionView` assembly + wiring: header / `QSplitter(Horizontal)` of PSD|Trend / rail /
+- [x] **6.8** `SessionView` assembly + wiring: header / `QSplitter(Horizontal)` of PSD|Trend / rail /
   thin drop-hint footer ("Drop image anywhere · watching ~/AirDrop"). `setAcceptDrops(True)`; drop →
   `SessionController.submit_shot`. On image arrival, a non-modal grind-setting prompt chip (pre-filled
   last value; Enter accepts; dismiss ⇒ NULL setting, chip shows "?", editable later). First-shot /
   uncalibrated route → `CalibrationSheet`. Connect `shot_started/queued/finished/failed` →
   rail + charts refresh; `shot_finished` also refreshes both charts via `session_runs(...)`.
 
-- [ ] **6.9** `tests/qt/test_cockpit.py` (offscreen, in-memory DB, `data_dir` fixture): cockpit builds;
+- [x] **6.9** `tests/qt/test_cockpit.py` (offscreen, in-memory DB, `data_dir` fixture): cockpit builds;
   a `shot_finished` emission adds a rail chip and redraws charts; inspect drawer opens on chip click;
   excluding a run greys its chip and drops it from `TrendChart.set_runs`; no-target session draws no
   band and no hit/miss badge.
 
 **Gate:** `pytest tests/qt/test_cockpit.py` green; full suite green. Manual: start a session, drop an
 image, confirm auto-analyze → chart + rail update. Commit `feat(qt): session cockpit`.
+
+**Status: complete.** Shipped in three dispatches — 6a (presentation widgets), 6b (interactive
+widgets), 6c (assembly + wiring). `pytest tests/qt/ -v` → 154 passed; full suite → 261 passed
+(210 baseline + 51 new); `ruff check .` clean; golden snapshot intact; `groundscope/core` and
+`groundscope/analysis` diff empty.
 
 ---
 

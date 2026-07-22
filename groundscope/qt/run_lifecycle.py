@@ -159,7 +159,19 @@ def load_run(session_factory: sessionmaker[Session], run_id: int) -> LoadedRun:
         run = repository.get_run(session, int(run_id))
         if run is None:
             raise ValueError(f"Run {run_id} not found")
-        return _loaded_run_from_model(run)
+        return loaded_run_from_model(run)
+
+
+def loaded_run_from_model(run: Any) -> LoadedRun:
+    """Snapshot one ORM ``Run`` into a plain, session-independent :class:`LoadedRun`.
+
+    Public because callers that query *many* runs at once (the Session Cockpit rebuilds its
+    charts and rail from a single ``repository.session_runs`` query) would otherwise either
+    pay one :func:`load_run` round trip per run or hand ORM rows to widgets and quietly depend
+    on ``expire_on_commit=False`` keeping them readable past their ``session_scope``. Call it
+    inside the scope; the result outlives it.
+    """
+    return _loaded_run_from_model(run)
 
 
 def apply_data_dir_env(data_dir: str | Path | None) -> None:
@@ -234,6 +246,7 @@ __all__ = [
     "apply_data_dir_env",
     "default_qt_session_factory",
     "load_run",
+    "loaded_run_from_model",
     "run_metrics_payload",
     "save_current_run",
 ]

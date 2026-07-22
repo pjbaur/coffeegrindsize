@@ -1,26 +1,639 @@
-"""Session mode: the dial-in cockpit (spec §2). Stubbed until Phase 6."""
+"""Session mode: the dial-in cockpit (spec §2).
+
+Assembles the Phase-6a presentation widgets and the Phase-6b interactive ones into one screen
+and wires them to a :class:`~groundscope.qt.session_controller.SessionController`. The controller
+is *injected* — ``MainWindow`` owns its lifetime, so the same controller drives the launch rule,
+the menu bar and this view.
+
+Layout, top to bottom (spec §2): ``SessionHeader`` / a horizontal ``QSplitter`` of PSD | trend /
+the grind-setting prompt / ``ShotRail`` / a thin drop-hint footer. ``InspectDrawer`` is *not* in
+that layout: it is a plain child widget, raised and geometry-managed over the chart row (see
+:meth:`_position_drawer`), which is what "slides over the chart row" means without a second
+window to keep on top and in sync.
+
+**One query per refresh.** :meth:`refresh` issues a single ``repository.session_runs`` call and
+feeds the result to both charts and (when rebuilding) the rail. Three consumers, one query — the
+naive shape here is three, and on a resumed session with a long shot list that is three full
+table scans per shot.
+
+**Rail bookkeeping.** ``ShotRail`` keys chips by source path until a run exists, then by run id,
+and exposes no "do you already have this path" query. ``_chip_paths`` is this view's mirror of
+which paths it has created a chip for, so ``shot_started`` on a shot that never queued (the
+common case — ``shot_queued`` only fires when the queue was busy) still finds a chip to mark, and
+a re-submitted path gets a fresh one instead of silently landing in the rail's
+lost-in-flight-chip fallback.
+
+**Threading.** Everything here is main-thread: the controller does its detection off-thread and
+delivers results back through queued signals, and every DB call below runs inside a Qt slot on
+the main thread.
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from collections import OrderedDict, deque
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from groundscope.core.controller import AnalysisController
+from groundscope.data import repository
+from groundscope.data.db import session_scope
+from groundscope.qt.controller import first_image_path_from_mime
+from groundscope.qt.dialogs.calibration_sheet import CalibrationSheet
+from groundscope.qt.run_lifecycle import LoadedRun, load_run, loaded_run_from_model, run_metrics_payload
+from groundscope.qt.session_controller import SessionController
+from groundscope.qt.widgets.inspect_drawer import InspectDrawer
+from groundscope.qt.widgets.session_header import SessionHeader
+from groundscope.qt.widgets.session_psd_chart import SessionPsdChart
+from groundscope.qt.widgets.shot_rail import ShotRail
+from groundscope.qt.widgets.trend_chart import TrendChart
+
+#: Fraction of the chart row's height the inspect drawer covers when open (spec §2: "~80%").
+_DRAWER_HEIGHT_FRACTION = 0.8
+
+#: How many analyzed shots keep their ``AnalysisState`` for the inspect drawer's overlay. Raw
+#: cluster geometry is never persisted (runs store summary metrics + a binned ``psd_json``), so
+#: this cache is the *only* source of detection overlays — and each entry pins a full image plus
+#: its per-cluster arrays, which is why it is small and strictly most-recent-wins.
+_OVERLAY_CACHE_LIMIT = 3
+
+_NO_OVERLAY_HINT = "Detection detail isn't stored with a run — Re-analyze to recompute it."
+_DROP_HINT = "Drop image anywhere"
 
 
-class SessionView(QWidget):
-    """Placeholder for the Session cockpit built in Phase 6.
+class GrindSettingPrompt(QFrame):
+    """Non-modal inline prompt for one shot's grind setting (spec §2's "prompt chip").
 
-    Holds no controller wiring yet — ``MainWindow`` already owns a
-    :class:`~groundscope.qt.session_controller.SessionController` per spec
-    §5, but this view does not consume it until the cockpit (header, charts,
-    shot rail, drop handling) lands.
+    Deliberately not a ``QDialog``: the dial-in loop is shoot → analyze → adjust → repeat, and a
+    modal would stop the user zooming a chart or reading the previous shot while this one is
+    still being answered. Enter accepts; Escape or Skip dismisses. An empty field accepts as
+    "no setting", which is the same outcome as dismissing (spec §6: the run saves with a NULL
+    setting rather than being blocked on the answer).
     """
+
+    accepted = Signal(str)  # entered text; "" means "no setting", same as dismissing
+    dismissed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("GrindPrompt")
+        self.setProperty("grindPrompt", True)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        self.label = QLabel()
+        self.label.setObjectName("MetricTag")
+        layout.addWidget(self.label)
+
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("Grind setting")
+        self.edit.setFixedWidth(160)
+        self.edit.returnPressed.connect(self._on_return_pressed)
+        layout.addWidget(self.edit)
+
+        self.skip_button = QPushButton("Skip")
+        self.skip_button.clicked.connect(lambda: self.dismissed.emit())
+        layout.addWidget(self.skip_button)
+        layout.addStretch(1)
+
+        self.hide()
+
+    def arm(self, image_path: str, *, initial: str | None = None) -> None:
+        self.label.setText(f"Grind setting for {Path(image_path).name}")
+        self.edit.setText(initial or "")
+        self.edit.selectAll()
+        self.show()
+        self.edit.setFocus()
+
+    def _on_return_pressed(self) -> None:
+        self.accepted.emit(self.edit.text().strip())
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001 - Qt override signature
+        # QLineEdit ignores Escape, so it bubbles up to here from the focused field.
+        if event.key() == Qt.Key.Key_Escape:
+            self.dismissed.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class SessionView(QWidget):
+    """The Session Cockpit: header, charts, shot rail, drop footer, inspect drawer overlay."""
+
+    #: Routed to the window's status bar. The view has no status bar of its own, and swallowing
+    #: these (a cancelled calibration, a vanished watch folder, a failed shot) is exactly the
+    #: silent-failure mode spec §6 calls out.
+    status_message = Signal(str)
+
+    def __init__(self, controller: SessionController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = controller
+
+        self._runs: list[LoadedRun] = []
+        self._session_id: int | None = None
+        self._watch_folder: str | None = None
+        self._last_grind_setting: str | None = None
+        self._last_image_path: str | None = None
+        self._inflight_path: str | None = None
+        self._chip_paths: set[str] = set()
+        self._prompt_queue: deque[str] = deque()
+        self._overlay_states: OrderedDict[int, Any] = OrderedDict()
+
+        self.setAcceptDrops(True)
+        self._build()
+        self._connect()
+        self._on_session_changed(controller.active_session)
+
+    # ------------------------------------------------------------------
+    # Construction
+    # ------------------------------------------------------------------
+    def _build(self) -> None:
         layout = QVBoxLayout(self)
-        label = QLabel("Session cockpit coming in Phase 6.")
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(label)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        self.header = SessionHeader()
+        layout.addWidget(self.header)
+
+        self.chart_row = QSplitter(Qt.Orientation.Horizontal)
+        self.psd_chart = SessionPsdChart()
+        self.trend_chart = TrendChart()
+        self.chart_row.addWidget(self.psd_chart)
+        self.chart_row.addWidget(self.trend_chart)
+        # The trend chart is the dial-in surface — "am I converging on target?" — so it takes the
+        # dominant share and keeps it through resizes.
+        self.chart_row.setStretchFactor(0, 1)
+        self.chart_row.setStretchFactor(1, 2)
+        self.chart_row.setSizes([400, 800])
+        layout.addWidget(self.chart_row, 1)
+
+        self.grind_prompt = GrindSettingPrompt()
+        layout.addWidget(self.grind_prompt)
+
+        self.rail = ShotRail()
+        layout.addWidget(self.rail)
+
+        self.footer = QLabel(_DROP_HINT)
+        self.footer.setObjectName("DropHint")
+        layout.addWidget(self.footer)
+
+        # Overlay, not a layout row: parented to the view and positioned by hand over the chart
+        # row, so it covers the charts instead of squeezing them.
+        self.drawer = InspectDrawer(self)
+        self.drawer.hide()
+
+    def _connect(self) -> None:
+        controller = self.controller
+        controller.session_changed.connect(self._on_session_changed)
+        controller.shot_queued.connect(self._on_shot_queued)
+        controller.shot_started.connect(self._on_shot_started)
+        controller.shot_analyzed.connect(self._on_shot_analyzed)
+        controller.shot_finished.connect(self._on_shot_finished)
+        controller.shot_failed.connect(self._on_shot_failed)
+        controller.needs_calibration.connect(self._on_needs_calibration)
+        controller.watch_folder_changed.connect(self._on_watch_folder_changed)
+        controller.watch_folder_lost.connect(self._on_watch_folder_lost)
+
+        self.header.recalibrate_requested.connect(self._on_recalibrate_requested)
+        self.header.watch_toggled.connect(self._on_watch_toggled)
+        self.header.end_session_requested.connect(self._on_end_session_requested)
+
+        self.grind_prompt.accepted.connect(self._on_prompt_accepted)
+        self.grind_prompt.dismissed.connect(self._on_prompt_dismissed)
+
+        self.rail.chip_clicked.connect(self._on_chip_clicked)
+        self.rail.retry_requested.connect(self._submit)
+
+        self.drawer.reanalyze_requested.connect(self._on_reanalyze_requested)
+        self.drawer.exclude_toggled.connect(self._on_exclude_toggled)
+        self.drawer.grind_setting_edited.connect(self._on_grind_setting_edited)
+        self.drawer.region_selected.connect(self._on_region_selected)
+        self.drawer.erase_requested.connect(self._on_erase_requested)
+
+    # ------------------------------------------------------------------
+    # Drawer overlay geometry
+    # ------------------------------------------------------------------
+    def resizeEvent(self, event) -> None:  # noqa: ANN001 - Qt override signature
+        super().resizeEvent(event)
+        self._position_drawer()
+
+    def _position_drawer(self) -> None:
+        """Cover the bottom ~80% of the chart row, full width.
+
+        Anchored to the row's *bottom* edge rather than centred: the drawer conceptually slides
+        up from the rail the user just clicked, and leaving the top strip of the charts visible
+        keeps the current PSD curve in sight while inspecting a shot.
+        """
+        row = self.chart_row.geometry()
+        height = int(row.height() * _DRAWER_HEIGHT_FRACTION)
+        self.drawer.setGeometry(row.x(), row.y() + row.height() - height, row.width(), height)
+
+    # ------------------------------------------------------------------
+    # Image intake (drop / watch folder / File ▸ Import Shot)
+    # ------------------------------------------------------------------
+    def dragEnterEvent(self, event) -> None:  # noqa: ANN001 - Qt override signature
+        if first_image_path_from_mime(event.mimeData()) is not None:
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: ANN001 - Qt override signature
+        path = first_image_path_from_mime(event.mimeData())
+        if path is None:
+            event.ignore()
+            return
+        self.receive_image(path)
+        event.acceptProposedAction()
+
+    def receive_image(self, path: str) -> None:
+        """Single entry point for an arriving shot, whatever brought it in.
+
+        Queued rather than prompted-immediately: a burst (two drops, or a watch folder emptying
+        a card) must not have the second image silently replace the first image's pending
+        prompt. One prompt at a time, FIFO, every image eventually submitted.
+        """
+        if self.controller.active_session is None:
+            self.status_message.emit("No active session — start one from File ▸ New Session…")
+            return
+        self._prompt_queue.append(path)
+        if not self.grind_prompt.isVisible():
+            self._arm_next_prompt()
+
+    def _arm_next_prompt(self) -> None:
+        if not self._prompt_queue:
+            self.grind_prompt.hide()
+            return
+        self.grind_prompt.arm(self._prompt_queue[0], initial=self._last_grind_setting)
+
+    def _on_prompt_accepted(self, value: str) -> None:
+        setting = value.strip() or None
+        if setting is not None:
+            self._last_grind_setting = setting
+        self._resolve_prompt(setting)
+
+    def _on_prompt_dismissed(self) -> None:
+        self._resolve_prompt(None)
+
+    def _resolve_prompt(self, setting: str | None) -> None:
+        if not self._prompt_queue:
+            return
+        path = self._prompt_queue.popleft()
+        self.grind_prompt.hide()
+        self.controller.set_grind_setting(setting)
+        self._submit(path)
+        self._arm_next_prompt()
+
+    def _submit(self, path: str) -> None:
+        self._last_image_path = path
+        try:
+            self.controller.submit_shot(path)
+        except RuntimeError as exc:  # no active session (raced with End Session)
+            self.status_message.emit(str(exc))
+
+    # ------------------------------------------------------------------
+    # Calibration
+    # ------------------------------------------------------------------
+    def _on_needs_calibration(self, path: str) -> None:
+        """The session has no pixel scale yet, so this shot routes to the sheet first (spec §6)."""
+        if not self._run_calibration_sheet(path):
+            self.status_message.emit(
+                f"Calibration cancelled — {Path(path).name} discarded; the session is still uncalibrated"
+            )
+            return
+        self._submit(path)  # now calibrated; the same shot goes through for real
+
+    def _on_recalibrate_requested(self) -> None:
+        path = self._calibration_image_path()
+        if path is None:
+            self.status_message.emit("Nothing to calibrate from yet — drop a shot first")
+            return
+        if self._run_calibration_sheet(path):
+            self.status_message.emit("Session recalibrated")
+
+    def _run_calibration_sheet(self, path: str) -> bool:
+        """Show the sheet for ``path`` and apply the result. Returns True if it was accepted."""
+        image = self._load_image(path)
+        if image is None:
+            self.status_message.emit(f"Could not open {Path(path).name}")
+            return False
+        session = self.controller.active_session
+        sheet = CalibrationSheet(
+            image,
+            initial_threshold=getattr(session, "threshold", None),
+            initial_params=getattr(session, "params_json", None),
+            parent=self,
+        )
+        if sheet.exec() != QDialog.DialogCode.Accepted:
+            return False
+        values = sheet.values()
+        self.controller.recalibrate(values.pixel_scale, values.threshold, values.params_json)
+        return True
+
+    def _calibration_image_path(self) -> str | None:
+        """The most recent shot's image: this session's last arrival, else the newest stored run."""
+        if self._last_image_path is not None and Path(self._last_image_path).exists():
+            return self._last_image_path
+        for run in self._runs:  # session_runs orders newest first
+            if Path(run.image_path).exists():
+                return run.image_path
+        return None
+
+    # ------------------------------------------------------------------
+    # Controller → view
+    # ------------------------------------------------------------------
+    def _on_session_changed(self, session: Any) -> None:
+        session_id = getattr(session, "id", None)
+        if session_id != self._session_id:
+            # A genuine session switch. exclude_run/reanalyze_run also re-emit this signal for
+            # the *same* session, and treating those as a switch would throw away the overlay
+            # cache and silently disable the drawer's tools mid-inspection.
+            self._overlay_states.clear()
+            self._prompt_queue.clear()
+            self._last_image_path = None
+            self._session_id = session_id
+        self._watch_folder = getattr(session, "watch_folder", None)
+
+        grinder_name, burr_set_name = self._identity_names(session)
+        self.header.update_from_session(session, grinder_name=grinder_name, burr_set_name=burr_set_name)
+        self._update_footer()
+        if session is None:
+            self.grind_prompt.hide()
+            self.drawer.close()
+        self.refresh()
+
+    def refresh(self, *, current_run_id: int | None = None, rebuild_rail: bool = True) -> None:
+        """Re-read this session's runs ONCE and repaint everything that draws from them."""
+        session = self.controller.active_session
+        if session is None:
+            self._runs = []
+        else:
+            with session_scope(self.controller.session_factory) as db:
+                # include_excluded: excluded runs stay visible (greyed) in the rail; the charts
+                # drop them themselves. Querying twice to get both views would be the second
+                # scan this method exists to avoid.
+                rows = repository.session_runs(db, session.id, include_excluded=True)
+                self._runs = [loaded_run_from_model(row) for row in rows]
+
+        target = self._target()
+        self.psd_chart.set_runs(self._runs, target=target, current_run_id=current_run_id)
+        self.trend_chart.set_runs(self._runs, target=target)
+        if rebuild_rail:
+            self.rail.set_runs(self._runs, target=target)
+            self._chip_paths.clear()  # set_runs destroys every path-keyed chip
+
+    def _target(self) -> tuple[float | None, float | None] | None:
+        session = self.controller.active_session
+        if session is None:
+            return None
+        return (session.target_d50_um, session.target_tolerance_um)
+
+    def _on_shot_queued(self, path: str) -> None:
+        self._ensure_chip(path)
+
+    def _on_shot_started(self, path: str) -> None:
+        self._ensure_chip(path)
+        self.rail.mark_started(path)
+        self._inflight_path = path
+
+    def _on_shot_analyzed(self, run_id: int, state: Any) -> None:
+        self._overlay_states[run_id] = state
+        self._overlay_states.move_to_end(run_id)
+        while len(self._overlay_states) > _OVERLAY_CACHE_LIMIT:
+            self._overlay_states.popitem(last=False)
+
+    def _on_shot_finished(self, run: Any) -> None:
+        self.rail.mark_finished(run, path=self._inflight_path)
+        self._chip_paths.discard(self._inflight_path or "")
+        self._inflight_path = None
+        # Rail already updated in place — rebuilding it here would wipe the queued and error
+        # chips for shots this one doesn't know about.
+        self.refresh(current_run_id=run.id, rebuild_rail=False)
+
+    def _on_shot_failed(self, path: str, reason: str) -> None:
+        self._ensure_chip(path)
+        self.rail.mark_failed(path, reason)  # classifies discarded vs. error from the shared marker
+        if self._inflight_path == path:
+            self._inflight_path = None
+        self.status_message.emit(f"{Path(path).name}: {reason}")
+
+    def _ensure_chip(self, path: str) -> None:
+        if path in self._chip_paths:
+            return
+        self._chip_paths.add(path)
+        self.rail.add_queued(path)
+
+    def _on_watch_folder_changed(self, folder: Any) -> None:
+        self._watch_folder = folder
+        self.header.set_watch_state(folder)  # never setChecked: that would re-emit watch_toggled
+        self._update_footer()
+
+    def _on_watch_folder_lost(self, folder: str) -> None:
+        self._watch_folder = None
+        self.header.set_watch_state(None)
+        self._update_footer()
+        self.status_message.emit(f"Watch folder is no longer available: {folder}")
+
+    def _update_footer(self) -> None:
+        suffix = f" · watching {self._watch_folder}" if self._watch_folder else ""
+        self.footer.setText(f"{_DROP_HINT}{suffix}")
+
+    # ------------------------------------------------------------------
+    # Header actions
+    # ------------------------------------------------------------------
+    def _on_watch_toggled(self, enabled: bool) -> None:
+        if not enabled:
+            self.controller.disable_watch()
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Choose Watch Folder", "")
+        if not folder:
+            self.header.set_watch_state(self._watch_folder)  # cancelled: undo the optimistic check
+            return
+        try:
+            self.controller.enable_watch(folder)
+        except (RuntimeError, ValueError) as exc:
+            self.status_message.emit(str(exc))
+            self.header.set_watch_state(self._watch_folder)
+
+    def _on_end_session_requested(self) -> None:
+        if self.controller.active_session is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "End Session",
+            "End this session? Shots waiting in the queue are discarded.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.controller.end_session()
+        self.status_message.emit("Session ended")
+
+    # ------------------------------------------------------------------
+    # Inspect drawer
+    # ------------------------------------------------------------------
+    def _on_chip_clicked(self, run_id: int) -> None:
+        try:
+            run = load_run(self.controller.session_factory, run_id)
+        except ValueError as exc:
+            self.status_message.emit(str(exc))
+            return
+
+        image = self._load_image(run.image_path)
+        session = self.controller.active_session
+        self.drawer.open_for(run, session_params=getattr(session, "params_json", None), image=image)
+
+        # 6c.5: the erase/region tools operate on an in-session AnalysisState. A run whose state
+        # was never cached (resumed session, evicted, legacy row) or whose image cannot be read
+        # has nothing for them to act on, so they are disabled with a hint rather than presented
+        # as live controls that quietly do nothing.
+        state = self._overlay_states.get(run_id)
+        cluster_data = getattr(state, "cluster_data", None) if state is not None else None
+        if image is not None and cluster_data:
+            self.drawer.viewer.set_cluster_overlays(cluster_data)
+            self.drawer.set_detection_tools_enabled(True)
+        else:
+            self.drawer.viewer.set_cluster_overlays(None)
+            self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
+
+        self._position_drawer()
+        self.drawer.raise_()
+
+    def _on_reanalyze_requested(self, run_id: int, params_json: Any) -> None:
+        # params_json is passed through untouched: None means "session params apply" (spec §4),
+        # which is a different statement from an explicit dict, so it must not be normalized.
+        try:
+            with _busy_cursor():
+                self.controller.reanalyze_run(run_id, params_json)
+        except (ValueError, RuntimeError) as exc:
+            self.status_message.emit(str(exc))
+            return
+        # Detection just re-ran, but reanalyze_run keeps no state, so this run's cached overlay
+        # is now stale — drop it rather than showing geometry from the superseded parameters.
+        self._overlay_states.pop(run_id, None)
+        if self.drawer.current_run_id == run_id:
+            self.drawer.viewer.set_cluster_overlays(None)
+            self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
+        self.status_message.emit("Run re-analyzed")
+
+    def _on_exclude_toggled(self, run_id: int, excluded: bool) -> None:
+        if excluded:
+            # exclude_run re-emits session_changed, which refreshes everything below it.
+            self.controller.exclude_run(run_id)
+        else:
+            # The controller has no un-exclude counterpart, so this writes directly and then
+            # refreshes by hand (main thread, inside a Qt slot, like every other write here).
+            with session_scope(self.controller.session_factory) as db:
+                repository.set_run_excluded(db, int(run_id), False)
+            self.refresh()
+        self.rail.set_excluded(run_id, excluded)
+
+    def _on_grind_setting_edited(self, run_id: int, value: Any) -> None:
+        with session_scope(self.controller.session_factory) as db:
+            repository.update_run(db, int(run_id), grind_setting=value)
+        # Not just cosmetic: the trend chart's x-axis flips between numeric grind setting and
+        # shot order depending on whether *every* run's setting parses, so one edit can rescale
+        # the whole chart.
+        self.refresh()
+
+    def _on_region_selected(self, points: Any) -> None:
+        run_id = self.drawer.current_run_id
+        state = self._overlay_states.get(run_id) if run_id is not None else None
+        if state is None:
+            return
+        alpha, beta = points if points is not None else (None, None)
+        controller = AnalysisController(state)
+        controller.set_region_polygon(alpha, beta)
+        # Synchronous on purpose, matching SessionController.reanalyze_run: this is an explicit
+        # user gesture, not the hot shoot-analyze loop, and a region only ever shrinks the work.
+        with _busy_cursor():
+            controller.apply_threshold()
+            controller.detect_particles()
+        self.drawer.viewer.set_cluster_overlays(state.cluster_data)
+        self._persist_state_metrics(run_id, state)
+        self.status_message.emit(f"Re-detected inside the region: {state.nclusters} particles")
+
+    def _on_erase_requested(self, x: float, y: float, radius: float) -> None:
+        run_id = self.drawer.current_run_id
+        state = self._overlay_states.get(run_id) if run_id is not None else None
+        if state is None:
+            return
+        erased = AnalysisController(state).erase_in_circle(x, y, radius)
+        if not erased:
+            return
+        self.drawer.viewer.set_cluster_overlays(state.cluster_data)
+        self._persist_state_metrics(run_id, state)
+        self.status_message.emit(f"Erased {erased} particle(s)")
+
+    def _persist_state_metrics(self, run_id: int, state: Any) -> None:
+        """Write metrics recomputed from an edited state back onto the run, then repaint.
+
+        The edit itself (erased clusters, a region polygon) is *not* persisted — spec §4 stores
+        no cluster geometry — so a later Re-analyze recomputes from the stored image and drops
+        it. Persisting the resulting metrics is still right: they are what the charts, the rail
+        badge and the library read, and leaving them describing detection the user has just
+        overruled would be the worse lie.
+        """
+        try:
+            payload = run_metrics_payload(state)
+        except ValueError as exc:  # every cluster erased → nothing to summarize
+            self.status_message.emit(str(exc))
+            return
+        with session_scope(self.controller.session_factory) as db:
+            repository.update_run(db, int(run_id), **payload)
+        self.refresh(current_run_id=run_id)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    def _identity_names(self, session: Any) -> tuple[str | None, str | None]:
+        """Resolve grinder + burr-set names for the header in one lookup."""
+        if session is None:
+            return None, None
+        with session_scope(self.controller.session_factory) as db:
+            burr_set = repository.get_burr_set(db, session.burr_set_id)
+            if burr_set is None:
+                return None, None
+            grinder = repository.get_grinder(db, burr_set.grinder_id)
+            return (grinder.name if grinder is not None else None), burr_set.name
+
+    def _load_image(self, path: str | None) -> Image.Image | None:
+        if not path:
+            return None
+        try:
+            image = Image.open(path)
+            image.load()  # force the read now, while we can still report the failure
+        except (OSError, ValueError):
+            return None
+        return image
 
 
-__all__ = ["SessionView"]
+class _busy_cursor:
+    """Show the wait cursor for a synchronous, user-initiated detection run."""
+
+    def __enter__(self) -> None:
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+
+    def __exit__(self, *_exc: object) -> None:
+        QGuiApplication.restoreOverrideCursor()
+
+
+__all__ = ["GrindSettingPrompt", "SessionView"]

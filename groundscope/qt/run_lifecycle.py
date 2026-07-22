@@ -51,6 +51,7 @@ class SavedRun:
     excluded: bool = False
     params_json: dict | None = None
     psd_json: dict | None = None
+    edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class LoadedRun:
     excluded: bool = False
     params_json: dict | None = None
     psd_json: dict | None = None
+    edited: bool = False
 
 
 def default_qt_session_factory() -> sessionmaker[Session]:
@@ -209,6 +211,7 @@ def _saved_run_from_model(run: Any) -> SavedRun:
         excluded=bool(run.excluded),
         params_json=run.params_json,
         psd_json=run.psd_json,
+        edited=bool(run.edited),
     )
 
 
@@ -237,6 +240,7 @@ def _loaded_run_from_model(run: Any) -> LoadedRun:
         excluded=bool(run.excluded),
         params_json=run.params_json,
         psd_json=run.psd_json,
+        edited=bool(run.edited),
     )
 
 

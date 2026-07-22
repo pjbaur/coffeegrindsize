@@ -61,6 +61,7 @@ _NEW_RUN_COLUMNS = [
     ("excluded", "excluded BOOLEAN NOT NULL DEFAULT 0"),
     ("params_json", "params_json JSON"),
     ("psd_json", "psd_json JSON"),
+    ("edited", "edited BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 

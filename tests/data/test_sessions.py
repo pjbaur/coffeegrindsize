@@ -279,12 +279,12 @@ def test_ensure_schema_idempotent_and_adds_columns():
 
     with eng.begin() as conn:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(runs)")}
-    assert {"session_id", "excluded", "params_json", "psd_json"} <= cols
+    assert {"session_id", "excluded", "params_json", "psd_json", "edited"} <= cols
 
 
 def test_ensure_schema_migrates_genuine_legacy_db():
     """Exercise the real ALTER TABLE branch: a raw pre-Phase-1 ``runs`` table
-    (no session_id/excluded/params_json/psd_json), not one produced by
+    (no session_id/excluded/params_json/psd_json/edited), not one produced by
     ``create_all`` (which already has the new columns and never touches the
     ``if name not in cols`` branch)."""
     eng = create_in_memory_engine()
@@ -353,17 +353,20 @@ def test_ensure_schema_migrates_genuine_legacy_db():
 
     with eng.begin() as conn:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(runs)")}
-        assert {"session_id", "excluded", "params_json", "psd_json"} <= cols
+        assert {"session_id", "excluded", "params_json", "psd_json", "edited"} <= cols
 
         row = conn.exec_driver_sql(
-            "SELECT burr_set_id, image_path, notes, favorite, d50_um, session_id FROM runs WHERE id = 1"
+            "SELECT burr_set_id, image_path, notes, favorite, d50_um, session_id, edited FROM runs WHERE id = 1"
         ).fetchone()
 
     assert row is not None
-    burr_set_id, image_path, notes, favorite, d50_um, session_id = row
+    burr_set_id, image_path, notes, favorite, d50_um, session_id, edited = row
     assert burr_set_id == 42
     assert image_path == "/legacy/img.png"
     assert notes == "pre-migration run"
     assert favorite == 0
     assert d50_um == 600.0
     assert session_id is None  # new column, added nullable, legacy row untouched
+    # ...whereas ``edited`` is NOT NULL, so the ALTER's DEFAULT 0 has to backfill the legacy
+    # row: a NULL here would make every pre-existing run unreadable through the ORM.
+    assert edited == 0

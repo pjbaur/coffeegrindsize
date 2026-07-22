@@ -2725,3 +2725,88 @@ to Phase 7 / the whole-branch review). Plan steps 6.8/6.9 remain complete; this 
 - No plan-step change — 6.8/6.9 already complete; this is a review-fix pass on the same scope.
   Gate: `pytest tests/qt/ -v` → 162 passed; full suite → 269 passed; `ruff check .` clean;
   `ruff format --check` clean on all touched files; golden snapshot intact; core/analysis diff empty.
+
+---
+
+[2026-07-22 18:30] - Phase 7a: controller & layering hardening
+
+### Context
+Phase 7 split into 7a (pay down controller/layering debt from the Phase 4–6 reviews) and 7b
+(Library mode, on the cleaned foundation). This is 7a — refactor + targeted fixes, no new
+features. Brief: `task-7a-brief.md`. Spec:
+`docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`.
+
+### Actions Taken
+- **7a.1 `start_session(watch_folder=…)`** (`session_controller.py`, `main_window.py`): the two
+  session-entry methods disagreed about what the same argument meant — `start_session` persisted
+  the folder then called `_stop_watcher()`, so the header read the row and announced a watch
+  nothing was performing. Extracted `_start_watch_from_row(folder)` (enable when the directory
+  exists, else `_stop_watcher()` + `watch_folder_lost`, leaving the row alone so a later resume
+  retries) and called it from *both*. Deleted `MainWindow._new_session`'s follow-up
+  `enable_watch` workaround; the folder now rides on `start_session`. Added
+  `SessionController.is_watching` so callers can ask whether a watch is *live* rather than what
+  the row asks for — used to stop "Session started" from papering over a folder that never
+  started.
+- **7a.2 layering** (`session_controller.py`, `session_view.py`): added `include_run`,
+  `set_run_grind_setting`, `apply_run_edit`, `redetect_in_region`, `erase_in_circle`; the view no
+  longer calls `repository.set_run_excluded` / `repository.update_run` or constructs
+  `AnalysisController` at all. Region re-detect stays synchronous, now behind the controller;
+  the wait cursor stays at the view. Reads in `refresh()` deliberately left in place (the
+  one-query-per-refresh property is tested).
+- **7a.3 `run_changed`** (`session_controller.py`, `session_view.py`): new `run_changed(int)`,
+  emitted by the five run-level methods instead of `session_changed`. View grew
+  `_on_run_changed` → `refresh(current_run_id=…)` + `_repaint_chip`, never `set_runs`. Only
+  `_on_session_changed` rebuilds.
+- **7a.4 structured discards** (`session_controller.py`, `session_view.py`): new
+  `shots_discarded(list, str)` emitted once per burst *after* the per-path `shot_failed`;
+  `_discard_queued` now takes the bare cause and builds the reason from the shared marker. Killed
+  the view's `reason.split(";")[0]` **and** its `QTimer.singleShot`/`_pending_discards` batching —
+  the signal already aggregates, so the deferral was only ever there to collect the burst.
+- **7a.5 `reanalyze_run` emits `shot_analyzed`** (guarded, non-terminal, same pattern as
+  `_on_shot_finished`). Removed the view's cache-invalidation + tool-disabling; generalised
+  `_revoke_detection_tools` into `_revisit_detection_tools`, now the single place that decides
+  the drawer's overlay/tool state (at open, on eviction, and on re-analysis).
+- **7a.6 `edited` marker**: `Run.edited` (`models.py`), `_NEW_RUN_COLUMNS` ALTER (`db.py`),
+  `_RUN_FIELDS` (`repository.py`), `SavedRun`/`LoadedRun` + both `_*_from_model` builders
+  (`run_lifecycle.py`). Set by `apply_run_edit`, cleared by `reanalyze_run`. No UI (7b's call).
+- Files: `groundscope/qt/session_controller.py`, `groundscope/qt/session_view.py`,
+  `groundscope/qt/main_window.py`, `groundscope/qt/controller.py`,
+  `groundscope/qt/run_lifecycle.py`, `groundscope/data/{models,db,repository}.py`;
+  tests `tests/qt/test_session_controller.py` (+14), `tests/qt/test_cockpit.py` (+7),
+  `tests/data/test_sessions.py` (edits).
+
+### Decisions
+- **Found and fixed a live bug while moving the region code**: `_on_region_selected` did
+  `alpha, beta = points`, but `ImageViewer` emits a flat list of `(x, y)` points and only emits
+  at all when there are ≥3 — so *every* real region selection raised inside the Qt slot. No test
+  covered it. The moved `redetect_in_region` uses the same conversion the Library path has always
+  used; that conversion is now one shared `polygon_arrays()` in `qt/controller.py` instead of two
+  disagreeing readings of the same widget's signal. New test covers a real polygon end to end.
+- **Erasing every cluster is persisted, not rejected.** The pre-existing `except ValueError`
+  claimed "nothing to summarize", but `compute_distribution_metrics` answers a zero-cluster state
+  with n=0/NaN and `psd_snapshot` documents that it returns None rather than raising — the guard
+  never fired. Kept the guard (a run deleted under an open drawer *does* raise `Run N not found`,
+  and it must not escape a Qt slot) with an honest docstring, and pinned the real behaviour with
+  a test.
+- `recalibrate` still emits `session_changed`: it genuinely changes the session row, and the
+  brief scoped the split to run-level edits.
+- `_on_run_changed` passes `current_run_id=run_id`, so the PSD chart accents the run just
+  touched. Previously exclude/grind-edit accented the newest instead. Deliberate and uniform.
+
+### Issues / Blockers
+- None. Every behavioural change mutation-checked: reverting `_set_run_excluded` to
+  `session_changed`, dropping `shot_analyzed` from `reanalyze_run`, dropping `edited=False`, and
+  dropping `_start_watch_from_row` each fail their own tests and only those.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- 7b: Library mode on the cleaned foundation. `edited` is stored but unbadged — 7b may surface it
+  in Library detail.
+
+### Plan Tracking
+- Phase 7a of `task-7a-brief.md`; all six items complete. Gate: full suite → **290 passed**
+  (269 baseline + 21 new, reconciled), run 3x with 0 failures; `ruff check .` clean;
+  `ruff format --check` clean on all 11 touched files; `from groundscope.qt.app import main`
+  imports; `git diff groundscope/core groundscope/analysis` empty; golden snapshot intact.

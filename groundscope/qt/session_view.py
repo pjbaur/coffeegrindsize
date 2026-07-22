@@ -24,6 +24,14 @@ a retried path reuses the error chip already standing for it (``_chip_paths`` ke
 so a retry re-marks that chip rather than stacking a second one beside it) instead of silently
 landing in the rail's lost-in-flight-chip fallback.
 
+**Writes go through the controller.** This view owns *gestures* — drop targets, tool buttons,
+drawer wiring, the overlay cache — and never writes a run row or runs detection itself.
+``SessionController`` owns both (``exclude_run``/``include_run``, ``set_run_grind_setting``,
+``apply_run_edit``, ``redetect_in_region``, ``erase_in_circle``, ``reanalyze_run``), so there is
+one place that decides how a run edit is persisted, how it is announced, and which thread
+detection runs on. The remaining ``repository`` calls here are *reads* feeding widgets — see the
+one-query note above, which is the reason they stay.
+
 **Threading.** Everything here is main-thread: the controller does its detection off-thread and
 delivers results back through queued signals, and every DB call below runs inside a Qt slot on
 the main thread.
@@ -39,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
@@ -55,13 +63,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from groundscope.core.controller import AnalysisController
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.controller import first_image_path_from_mime
 from groundscope.qt.dialogs.calibration_sheet import CalibrationSheet
-from groundscope.qt.run_lifecycle import LoadedRun, load_run, loaded_run_from_model, run_metrics_payload
+from groundscope.qt.run_lifecycle import LoadedRun, load_run, loaded_run_from_model
 from groundscope.qt.session_controller import SessionController
 from groundscope.qt.widgets.inspect_drawer import InspectDrawer
 from groundscope.qt.widgets.session_header import SessionHeader
@@ -162,7 +169,6 @@ class SessionView(QWidget):
         self._inflight_path: str | None = None
         self._chip_paths: set[str] = set()
         self._prompt_queue: deque[str] = deque()
-        self._pending_discards: list[str] = []
         self._overlay_states: OrderedDict[int, Any] = OrderedDict()
 
         self.setAcceptDrops(True)
@@ -211,6 +217,8 @@ class SessionView(QWidget):
     def _connect(self) -> None:
         controller = self.controller
         controller.session_changed.connect(self._on_session_changed)
+        controller.run_changed.connect(self._on_run_changed)
+        controller.shots_discarded.connect(self._on_shots_discarded)
         controller.shot_queued.connect(self._on_shot_queued)
         controller.shot_started.connect(self._on_shot_started)
         controller.shot_analyzed.connect(self._on_shot_analyzed)
@@ -383,9 +391,10 @@ class SessionView(QWidget):
     def _on_session_changed(self, session: Any) -> None:
         session_id = getattr(session, "id", None)
         if session_id != self._session_id:
-            # A genuine session switch. exclude_run/reanalyze_run also re-emit this signal for
-            # the *same* session, and treating those as a switch would throw away the overlay
-            # cache and silently disable the drawer's tools mid-inspection.
+            # A genuine session switch. ``recalibrate`` re-emits this signal for the *same*
+            # session, and treating that as a switch would throw away the overlay cache and
+            # silently disable the drawer's tools mid-inspection. (Run edits no longer come
+            # through here at all — they arrive on ``run_changed``.)
             self._overlay_states.clear()
             self._prompt_queue.clear()
             self._last_image_path = None
@@ -399,6 +408,18 @@ class SessionView(QWidget):
             self.grind_prompt.hide()
             self.drawer.close()
         self.refresh(rebuild_rail=True)  # the only destructive rebuild — see refresh()
+
+    def _on_run_changed(self, run_id: int) -> None:
+        """One stored run's row changed: repaint the charts and just that run's chip.
+
+        Deliberately *not* a rail rebuild. This is the whole point of the controller emitting
+        ``run_changed`` rather than ``session_changed`` for run edits: excluding a run while a
+        shot was in flight used to go through :meth:`_on_session_changed`, whose rebuild wiped
+        the in-flight shot's path-keyed chip — a chip no rebuild can restore, because the run
+        row it would be rebuilt from does not exist yet.
+        """
+        self.refresh(current_run_id=run_id)
+        self._repaint_chip(run_id)
 
     def refresh(self, *, current_run_id: int | None = None, rebuild_rail: bool = False) -> None:
         """Re-read this session's runs ONCE and repaint everything that draws from them.
@@ -447,11 +468,10 @@ class SessionView(QWidget):
         self._overlay_states.move_to_end(run_id)
         while len(self._overlay_states) > _OVERLAY_CACHE_LIMIT:
             evicted, _state = self._overlay_states.popitem(last=False)
-            # The drawer's tools-enabled decision is made at open; eviction can invalidate it
-            # while the drawer is still open (a watch folder delivering a batch during an
-            # inspection is enough). Revisit it here, or the buttons stay live over a state
-            # that no longer exists and every gesture silently no-ops.
-            self._revoke_detection_tools(evicted)
+            self._revisit_detection_tools(evicted)  # this run's state just stopped existing
+        # ...and this one's just started (or was replaced, when a re-analysis sent us here):
+        # if the drawer is open on it, it now has geometry to draw and tools to enable.
+        self._revisit_detection_tools(run_id)
 
     def _on_shot_finished(self, run: Any) -> None:
         self.rail.mark_finished(run, path=self._inflight_path)
@@ -468,28 +488,25 @@ class SessionView(QWidget):
             self._inflight_path = None
 
         if QUEUED_SHOT_DISCARDED_MARKER not in reason:
-            # A genuine failure is one shot's own news: name the file and say it now.
+            # A genuine failure is one shot's own news: name the file and say it now. A discard
+            # says nothing here — the whole burst is reported once by _on_shots_discarded, which
+            # the controller emits right after these per-path terminal signals.
             self.status_message.emit(f"{Path(path).name}: {reason}")
-            return
-        # Discards arrive as a synchronous burst from one _discard_queued call — one message per
-        # shot would be N emits into a status bar that only ever shows the last, so the user
-        # would see a single arbitrary filename and no idea three shots went. Collect the burst
-        # and report it once on the next event-loop turn, after the loop that produced it.
-        self._pending_discards.append(reason)
-        if len(self._pending_discards) == 1:
-            QTimer.singleShot(0, self._flush_discard_notice)
 
-    def _flush_discard_notice(self) -> None:
-        reasons, self._pending_discards = self._pending_discards, []
-        if not reasons:
+    def _on_shots_discarded(self, paths: list[str], cause: str) -> None:
+        """Report a whole discard burst in one message.
+
+        One message per shot would be N emits into a status bar that only ever shows the last,
+        so the user would see a single arbitrary filename and no idea three shots went. The
+        controller hands over the burst and its shared ``cause`` as data, so this needs no
+        deferral to collect the burst and no parsing to recover why it happened.
+        """
+        if not paths:
             return
-        if len(reasons) == 1:
-            self.status_message.emit(reasons[0])
+        if len(paths) == 1:
+            self.status_message.emit(f"{cause}; {QUEUED_SHOT_DISCARDED_MARKER}")
             return
-        # One burst comes from one _discard_queued call, so every reason shares a cause; the
-        # prefix before the shared marker is that cause.
-        prefix = reasons[0].split(";")[0]
-        self.status_message.emit(f"{prefix}; {len(reasons)} queued shots discarded")
+        self.status_message.emit(f"{cause}; {len(paths)} queued shots discarded")
 
     def _ensure_chip(self, path: str) -> None:
         if path in self._chip_paths:
@@ -558,19 +575,7 @@ class SessionView(QWidget):
         session = self.controller.active_session
         self.drawer.open_for(run, session_params=getattr(session, "params_json", None), image=image)
 
-        # 6c.5: the erase/region tools operate on an in-session AnalysisState. A run whose state
-        # was never cached (resumed session, evicted, legacy row) or whose image cannot be read
-        # has nothing for them to act on, so they are disabled with a hint rather than presented
-        # as live controls that quietly do nothing.
-        state = self._overlay_states.get(run_id)
-        cluster_data = getattr(state, "cluster_data", None) if state is not None else None
-        if image is not None and cluster_data:
-            self.drawer.viewer.set_cluster_overlays(cluster_data)
-            self.drawer.set_detection_tools_enabled(True)
-        else:
-            self.drawer.viewer.set_cluster_overlays(None)
-            self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
-
+        self._revisit_detection_tools(run_id)
         self._position_drawer()
         self.drawer.raise_()
 
@@ -583,10 +588,9 @@ class SessionView(QWidget):
         except (ValueError, RuntimeError) as exc:
             self.status_message.emit(str(exc))
             return
-        # Detection just re-ran, but reanalyze_run keeps no state, so this run's cached overlay
-        # is now stale — drop it rather than showing geometry from the superseded parameters.
-        self._overlay_states.pop(run_id, None)
-        self._revoke_detection_tools(run_id)
+        # No cache surgery here: reanalyze_run announces its fresh state through shot_analyzed,
+        # so _on_shot_analyzed has already refilled the cache and _revisit_detection_tools has
+        # already re-decided the drawer against it.
         self.status_message.emit("Run re-analyzed")
 
     def _repaint_chip(self, run_id: int) -> None:
@@ -601,38 +605,41 @@ class SessionView(QWidget):
                 self.rail.update_run(run)
                 return
 
-    def _revoke_detection_tools(self, run_id: int) -> None:
-        """Disable the drawer's detection tools if it is open on ``run_id``.
+    def _revisit_detection_tools(self, run_id: int) -> None:
+        """Re-decide the open drawer's overlay and tool state for ``run_id``.
 
-        Called wherever a run's cached ``AnalysisState`` stops existing — eviction under the
-        cache bound, or a re-analysis superseding it. Without this the enabled/disabled decision
-        made at open silently goes stale and the buttons outlive the data they act on.
+        6c.5: the erase/region tools operate on an in-session ``AnalysisState``. A run whose
+        state was never cached (resumed session, evicted, legacy row) or whose image cannot be
+        read has nothing for them to act on, so they are disabled with a hint rather than
+        presented as live controls that quietly do nothing.
+
+        Made at open, but not *only* at open — the cached state behind the decision can vanish
+        (LRU eviction while the drawer stays open, which a watch folder delivering a batch is
+        enough to cause) or appear (a re-analysis recomputing the geometry) underneath it. Every
+        caller routes through here so the two directions cannot drift apart.
         """
         if self.drawer.current_run_id != run_id:
             return
-        self.drawer.viewer.set_cluster_overlays(None)
-        self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
+        state = self._overlay_states.get(run_id)
+        cluster_data = getattr(state, "cluster_data", None) if state is not None else None
+        if self.drawer.viewer.has_image and cluster_data:
+            self.drawer.viewer.set_cluster_overlays(cluster_data)
+            self.drawer.set_detection_tools_enabled(True)
+        else:
+            self.drawer.viewer.set_cluster_overlays(None)
+            self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
 
     def _on_exclude_toggled(self, run_id: int, excluded: bool) -> None:
+        # Both directions go through the controller, which persists and emits run_changed —
+        # _on_run_changed then refreshes the charts and repaints this one chip (including its
+        # greyed-out state), so there is nothing left to do by hand here.
         if excluded:
-            # exclude_run re-emits session_changed, which refreshes everything below it.
             self.controller.exclude_run(run_id)
         else:
-            # The controller has no un-exclude counterpart, so this writes directly and then
-            # refreshes by hand (main thread, inside a Qt slot, like every other write here).
-            with session_scope(self.controller.session_factory) as db:
-                repository.set_run_excluded(db, int(run_id), False)
-            self.refresh()
-        self.rail.set_excluded(run_id, excluded)
+            self.controller.include_run(run_id)
 
     def _on_grind_setting_edited(self, run_id: int, value: Any) -> None:
-        with session_scope(self.controller.session_factory) as db:
-            repository.update_run(db, int(run_id), grind_setting=value)
-        # Not just cosmetic: the trend chart's x-axis flips between numeric grind setting and
-        # shot order depending on whether *every* run's setting parses, so one edit can rescale
-        # the whole chart.
-        self.refresh()
-        self._repaint_chip(run_id)
+        self.controller.set_run_grind_setting(run_id, value)
 
     def _edit_target(self) -> tuple[int, Any] | None:
         """The (run id, cached state) an erase/region gesture applies to, or None with a report.
@@ -653,22 +660,21 @@ class SessionView(QWidget):
         if target is None:
             return
         run_id, state = target
-        alpha, beta = points if points is not None else (None, None)
-        controller = AnalysisController(state)
-        controller.set_region_polygon(alpha, beta)
         # Synchronous on purpose, matching SessionController.reanalyze_run: this is an explicit
         # user gesture, not the hot shoot-analyze loop, and a region only ever shrinks the work.
+        # The cursor is this layer's job — the controller runs the detection, the view says the
+        # app is busy.
         try:
             with _busy_cursor():
-                controller.apply_threshold()
-                controller.detect_particles()
+                self.controller.redetect_in_region(state, points)
         except (ValueError, RuntimeError) as exc:  # ControllerError is a RuntimeError
             # Same contract as _on_reanalyze_requested, which wraps the equivalent call: a
             # failure in one must not escape the slot while the other reports it.
             self.status_message.emit(str(exc))
             return
         self.drawer.viewer.set_cluster_overlays(state.cluster_data)
-        self._persist_state_metrics(run_id, state)
+        if not self._persist_edit(run_id, state):
+            return
         self.status_message.emit(f"Re-detected inside the region: {state.nclusters} particles")
 
     def _on_erase_requested(self, x: float, y: float, radius: float) -> None:
@@ -676,32 +682,30 @@ class SessionView(QWidget):
         if target is None:
             return
         run_id, state = target
-        erased = AnalysisController(state).erase_in_circle(x, y, radius)
+        erased = self.controller.erase_in_circle(state, x, y, radius)
         if not erased:
             self.status_message.emit("No particles in that circle")
             return
         self.drawer.viewer.set_cluster_overlays(state.cluster_data)
-        self._persist_state_metrics(run_id, state)
+        if not self._persist_edit(run_id, state):
+            return
         self.status_message.emit(f"Erased {erased} particle(s)")
 
-    def _persist_state_metrics(self, run_id: int, state: Any) -> None:
-        """Write metrics recomputed from an edited state back onto the run, then repaint.
+    def _persist_edit(self, run_id: int, state: Any) -> bool:
+        """Hand an edited state to the controller to persist; False (and reported) if it can't.
 
-        The edit itself (erased clusters, a region polygon) is *not* persisted — spec §4 stores
-        no cluster geometry — so a later Re-analyze recomputes from the stored image and drops
-        it. Persisting the resulting metrics is still right: they are what the charts, the rail
-        badge and the library read, and leaving them describing detection the user has just
-        overruled would be the worse lie.
+        Reachable failure: the run was deleted out from under the open drawer, so the update
+        raises ``Run N not found``. Erasing *every* cluster is not a failure — that persists an
+        honestly empty run (see ``SessionController.apply_run_edit``). The boolean keeps the
+        caller from following a failed write with a cheerful success message, and the catch
+        keeps the failure from escaping a Qt slot.
         """
         try:
-            payload = run_metrics_payload(state)
-        except ValueError as exc:  # every cluster erased → nothing to summarize
+            self.controller.apply_run_edit(run_id, state)
+        except ValueError as exc:
             self.status_message.emit(str(exc))
-            return
-        with session_scope(self.controller.session_factory) as db:
-            repository.update_run(db, int(run_id), **payload)
-        self.refresh(current_run_id=run_id)
-        self._repaint_chip(run_id)  # D50/particle count just moved; the chip shows both
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Helpers

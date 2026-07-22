@@ -39,7 +39,20 @@ reason is built from ``constants.QUEUED_SHOT_DISCARDED_MARKER`` (the distinct
 prefix says *which* discard it was; the shared substring is what
 ``ShotRail.mark_failed`` matches on to render a muted ``discarded`` chip instead
 of an alarming ``error`` one) — one string owned in one place, so the producer
-here and the consumer there cannot drift apart.
+here and the consumer there cannot drift apart. ``_discard_queued`` also emits
+``shots_discarded(paths, cause)`` *once* per burst, carrying the cause as data:
+a whole burst shares one cause, and a consumer that wants to report it once
+("Session ended; 3 queued shots discarded") should not have to recover it by
+splitting one of the per-path reason strings. The per-path ``shot_failed``
+emits are not replaced by it — they are the terminal signals.
+
+``session_changed`` vs. ``run_changed``: ``session_changed`` means "a different
+session is active now, or none" and nothing else, because that is the only claim
+that justifies a consumer throwing away everything it holds (the cockpit rebuilds
+its shot rail from scratch on it, which destroys the chips of shots still queued
+or in flight — those have no run row to be rebuilt from). Editing *one* run is a
+much smaller claim, so the run-level methods below emit ``run_changed(run_id)``
+instead; a consumer repaints that one run and leaves the rest alone.
 
 ``shot_analyzed`` companion signal: ``shot_finished`` carries the persisted
 ``SavedRun``, which holds summary metrics and a binned ``psd_json`` but *not*
@@ -51,7 +64,9 @@ accounting must keep counting ``shot_finished``/``shot_failed`` alone. Emitting
 it first leaves ``shot_finished`` as the last word on a shot, and means a
 consumer reacting to ``shot_finished`` already has the state cached. The worker
 never touches the state again after emitting it (see ``AnalysisWorker``), so
-retaining it here is safe.
+retaining it here is safe. :meth:`reanalyze_run` emits it too, for the same
+reason and with the same non-terminal status: it computes exactly the geometry
+that cache exists to hold, and no shot was ever queued for it.
 
 Watch-folder dedup invariant (``_watch_seen`` vs. ``_processed``): ``_processed``
 holds only *successfully completed* shots (Phase 3 moved it to the success path
@@ -90,6 +105,7 @@ from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import Session as SessionModel
 from groundscope.qt.constants import IMAGE_SUFFIXES, QUEUED_SHOT_DISCARDED_MARKER
+from groundscope.qt.controller import polygon_arrays
 from groundscope.qt.run_lifecycle import (
     SavedRun,
     apply_data_dir_env,
@@ -153,12 +169,14 @@ class AnalysisWorker(QRunnable):
 class SessionController(QObject):
     """Own the active session and drive a serial, off-thread shot queue."""
 
-    session_changed = Signal(object)  # the active Session row (or None)
+    session_changed = Signal(object)  # a DIFFERENT session is active now (or None) — see module docstring
+    run_changed = Signal(int)  # run id — one stored run's row was edited; NOT a session change
     shot_started = Signal(str)  # image path being analyzed
     shot_finished = Signal(object)  # SavedRun
     shot_failed = Signal(str, str)  # (image_path, error message)
     shot_queued = Signal(str)  # image path enqueued while busy
     shot_analyzed = Signal(int, object)  # (run id, AnalysisState) — NOT terminal; see module docstring
+    shots_discarded = Signal(list, str)  # (discarded paths, shared cause) — companion to shot_failed
     needs_calibration = Signal(str)  # image path that arrived before calibration
     watch_folder_changed = Signal(object)  # new watch folder (str), or None when disabled
     watch_folder_lost = Signal(str)  # a watched folder vanished (unmounted/deleted)
@@ -210,6 +228,16 @@ class SessionController(QObject):
     def active_session(self) -> SessionModel | None:
         return self._active
 
+    @property
+    def is_watching(self) -> bool:
+        """Whether a watcher is actually live right now.
+
+        Distinct from ``active_session.watch_folder``, which is only what the row *asks* for: a
+        folder that isn't mounted yet stays on the row (so a later resume retries) while nothing
+        watches it. Callers wanting to report the truth must ask this, not the row.
+        """
+        return self._watcher is not None
+
     # ------------------------------------------------------------------
     # Session lifecycle
     # ------------------------------------------------------------------
@@ -238,12 +266,17 @@ class SessionController(QObject):
             _ = (row.id, row.burr_set_id)
         # Queued shots were submitted under the outgoing session; switching away
         # abandons them rather than re-attributing them to the new one.
-        self._discard_queued(f"Session changed; {QUEUED_SHOT_DISCARDED_MARKER}")
+        self._discard_queued("Session changed")
         self._stop_watcher()  # a fresh session starts with no live watcher of its own
         self._active = row
         self._pixel_scale = None  # a new session is uncalibrated
         self._params = None
         self.session_changed.emit(self._active)
+        # ``watch_folder`` was persisted onto the row above; something has to actually watch it,
+        # or the header reads the row and announces a watch nothing is performing. Same call,
+        # same branches as resume_session — the two used to disagree about what the identical
+        # argument meant.
+        self._start_watch_from_row(watch_folder)
         return self._active
 
     def resume_session(self, session_id: int) -> SessionModel:
@@ -254,28 +287,37 @@ class SessionController(QObject):
             pixel_scale = row.pixel_scale
             params = self._params_from_session(row)
             watch_folder = row.watch_folder
-        self._discard_queued(f"Session changed; {QUEUED_SHOT_DISCARDED_MARKER}")
+        self._discard_queued("Session changed")
         self._stop_watcher()  # drop the outgoing session's watcher before swapping
         self._active = row
         self._pixel_scale = pixel_scale
         self._params = params
         self.session_changed.emit(self._active)
-        if watch_folder:
+        self._start_watch_from_row(watch_folder)
+        return self._active
+
+    def _start_watch_from_row(self, watch_folder: str | None) -> None:
+        """Bring a session's persisted ``watch_folder`` to life, or report that it can't be.
+
+        Shared by :meth:`start_session` and :meth:`resume_session`: both land on a row that may
+        carry a folder, and a row saying "watching X" while nothing watches X is the failure
+        mode. Call it *after* ``session_changed`` so a consumer has the session before it hears
+        about its watch.
+        """
+        if not watch_folder:
+            return
+        if Path(watch_folder).is_dir():
             # Backlog accumulated while the app was closed must not be bulk-imported;
             # enable_watch() re-baselines from the folder's current contents.
-            if Path(watch_folder).is_dir():
-                self.enable_watch(watch_folder)
-            else:
-                # Unlike the _on_directory_changed loss path (where the folder
-                # demonstrably vanished while being watched), this folder may just
-                # not be mounted yet (external drive, NAS share, a relaunch racing
-                # the mount). Persisting None here would permanently erase the
-                # setting on a transient failure, so leave the row untouched —
-                # _stop_watcher(), not disable_watch() — and let a later resume
-                # retry.
-                self._stop_watcher()
-                self.watch_folder_lost.emit(watch_folder)
-        return self._active
+            self.enable_watch(watch_folder)
+            return
+        # Unlike the _on_directory_changed loss path (where the folder demonstrably vanished
+        # while being watched), this folder may just not be mounted yet (external drive, NAS
+        # share, a relaunch racing the mount). Persisting None here would permanently erase the
+        # setting on a transient failure, so leave the row untouched — _stop_watcher(), not
+        # disable_watch() — and let a later resume retry.
+        self._stop_watcher()
+        self.watch_folder_lost.emit(watch_folder)
 
     def end_session(self) -> None:
         if self._active is None:
@@ -285,7 +327,7 @@ class SessionController(QObject):
         # Queued shots belong to the session just ended and there is no calibration
         # left to dispatch them with. A shot already in flight still completes and
         # is saved under its dispatch-time session.
-        self._discard_queued(f"Session ended; {QUEUED_SHOT_DISCARDED_MARKER}")
+        self._discard_queued("Session ended")
         # Stop watching, but do NOT persist watch_folder=None on the row being
         # ended: a resumed session must still know which folder to re-watch, so
         # this calls _stop_watcher() directly rather than the persisting
@@ -492,11 +534,82 @@ class SessionController(QObject):
 
     # ------------------------------------------------------------------
     # Run edits
+    #
+    # Every write to a stored run goes through here rather than through the view
+    # reaching into ``repository`` itself: one place decides how a run edit is
+    # persisted and how it is announced (``run_changed``, never
+    # ``session_changed`` — see the module docstring). The two detection helpers
+    # sit here for the same reason, so *all* detection is behind one threading
+    # policy: the shot loop runs off-thread, these explicit single-image gestures
+    # run synchronously on the caller's thread (they are cheaper than the
+    # ``reanalyze_run`` precedent, which has always been synchronous, and the
+    # caller shows a wait cursor).
     # ------------------------------------------------------------------
     def exclude_run(self, run_id: int) -> None:
+        """Drop a run from the session's charts and stats; it stays visible, greyed."""
+        self._set_run_excluded(run_id, True)
+
+    def include_run(self, run_id: int) -> None:
+        """Un-exclude a run — the counterpart to :meth:`exclude_run`."""
+        self._set_run_excluded(run_id, False)
+
+    def _set_run_excluded(self, run_id: int, value: bool) -> None:
         with session_scope(self.session_factory) as session:
-            repository.set_run_excluded(session, int(run_id), True)
-        self.session_changed.emit(self._active)
+            repository.set_run_excluded(session, int(run_id), value)
+        self.run_changed.emit(int(run_id))
+
+    def set_run_grind_setting(self, run_id: int, value: str | None) -> None:
+        """Persist a corrected grind setting for one run.
+
+        Not merely cosmetic, which is why it signals: the cockpit's trend chart plots against
+        the numeric grind setting only while *every* run's setting parses, so one edit can
+        rescale the whole axis.
+        """
+        with session_scope(self.session_factory) as session:
+            repository.update_run(session, int(run_id), grind_setting=value)
+        self.run_changed.emit(int(run_id))
+
+    def apply_run_edit(self, run_id: int, state: Any) -> None:
+        """Persist metrics recomputed from a manually edited ``AnalysisState``.
+
+        The edit itself (erased clusters, a region polygon) is *not* stored — spec §4 persists
+        no cluster geometry — so a later :meth:`reanalyze_run` recomputes from the image and
+        drops it. Persisting the resulting metrics is still right: they are what the charts, the
+        rail badge and the library read, and leaving those describing detection the user has
+        just overruled would be the worse lie. ``edited`` is the row's record that this
+        happened, since nothing else survives to say so.
+
+        An edit that erased *everything* is persisted, not rejected: the metrics layer answers a
+        zero-cluster state with n=0 and no percentiles rather than raising, so the row goes
+        honestly empty and ``edited`` is what says the emptiness was deliberate. ``ValueError``
+        still comes out of the update when the run no longer exists.
+        """
+        payload = run_metrics_payload(state)  # before the write, so a raise leaves no partial edit
+        with session_scope(self.session_factory) as session:
+            repository.update_run(session, int(run_id), edited=True, **payload)
+        self.run_changed.emit(int(run_id))
+
+    def redetect_in_region(self, state: Any, points: Any) -> None:
+        """Re-run detection over ``state``, restricted to the polygon in ``points``.
+
+        ``points`` is an ``ImageViewer`` region selection — a list of ``(x, y)`` image
+        coordinates, or ``None``/too few points to clear the region and use the whole image.
+        Mutates ``state`` in place (the caller owns it and redraws its overlay from it) and
+        writes nothing: persisting is :meth:`apply_run_edit`'s job, kept separate because the
+        erase path only persists when it actually removed something.
+        """
+        alpha, beta = polygon_arrays(points)
+        ctrl = AnalysisController(state)
+        ctrl.set_region_polygon(alpha, beta)
+        ctrl.apply_threshold()
+        ctrl.detect_particles()
+
+    def erase_in_circle(self, state: Any, x: float, y: float, radius: float) -> int:
+        """Remove clusters under an erase gesture from ``state``; returns how many went.
+
+        Mutates ``state`` in place and writes nothing — see :meth:`redetect_in_region`.
+        """
+        return AnalysisController(state).erase_in_circle(x, y, radius)
 
     def reanalyze_run(self, run_id: int, params_json: dict | None) -> None:
         """Re-run detection for a stored run synchronously (user-initiated, not the hot loop)."""
@@ -518,9 +631,20 @@ class SessionController(QObject):
                 session,
                 int(run_id),
                 params_json=params_json,
+                # A re-analysis recomputes from the stored image, superseding whatever manual
+                # edit the marker was recording — so the marker goes with it.
+                edited=False,
                 **run_metrics_payload(ctrl.state),
             )
-        self.session_changed.emit(self._active)
+        # Fresh geometry exists and nothing else will ever produce it for this run, so hand it
+        # to the overlay cache the same way the shot path does. Guarded for the same reason:
+        # this companion runs arbitrary consumer code ahead of run_changed and must not be able
+        # to cost the run its notification (see _on_shot_finished for the full rationale).
+        try:
+            self.shot_analyzed.emit(int(run_id), ctrl.state)
+        except Exception:  # noqa: BLE001 - must not reach the run_changed emit
+            log.exception("shot_analyzed consumer raised; continuing to run_changed")
+        self.run_changed.emit(int(run_id))
 
     # ------------------------------------------------------------------
     # Queue engine
@@ -531,7 +655,7 @@ class SessionController(QObject):
         if self._active is None or self._params is None:
             # Defensive: the session lifecycle methods already discard the queue,
             # so this should be unreachable. Drop rather than dispatch with no params.
-            self._discard_queued(f"No calibrated session; {QUEUED_SHOT_DISCARDED_MARKER}")
+            self._discard_queued("No calibrated session")
             return
         path = self._queue.pop(0)  # FIFO
         self._busy = True
@@ -611,7 +735,7 @@ class SessionController(QObject):
         if self._queue:
             self._start_next()
 
-    def _discard_queued(self, reason: str) -> None:
+    def _discard_queued(self, cause: str) -> None:
         """Drop every queued path, emitting one terminal signal per discarded shot.
 
         Keeps signal accounting balanced: every path that emitted ``shot_queued``
@@ -619,13 +743,21 @@ class SessionController(QObject):
         ``shot_failed``), so a consumer tracking queue depth never strands a
         pending entry. The queue is cleared before emitting so a consumer that
         re-enters ``submit_shot`` from its slot is not wiped out.
+
+        ``cause`` is the human-readable reason for the whole burst ("Session
+        ended"). Each path's ``shot_failed`` reason is that cause plus the shared
+        ``QUEUED_SHOT_DISCARDED_MARKER``, and the burst is then announced once via
+        ``shots_discarded(paths, cause)`` so a consumer summarizing it gets the
+        cause as data instead of parsing it back out of a reason string.
         """
         if not self._queue:
             return
         discarded = list(self._queue)
         self._queue.clear()
+        reason = f"{cause}; {QUEUED_SHOT_DISCARDED_MARKER}"
         for path in discarded:
             self.shot_failed.emit(path, reason)
+        self.shots_discarded.emit(discarded, cause)
 
     # ------------------------------------------------------------------
     # Helpers

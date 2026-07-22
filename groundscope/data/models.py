@@ -123,6 +123,11 @@ class Run(Base):
 
     favorite: Mapped[bool] = mapped_column(default=False, index=True, nullable=False)
     excluded: Mapped[bool] = mapped_column(default=False, index=True, nullable=False)
+    # Set when a manual erase/region edit rewrote this run's metrics. The edit itself is not
+    # storable (no cluster geometry is persisted), so a later re-analysis silently reverts it —
+    # this marker is the only record that it ever happened. Cleared by a re-analysis, which
+    # supersedes the edit. Not indexed: nothing filters on it.
+    edited: Mapped[bool] = mapped_column(default=False, nullable=False)
 
     # Distribution metrics — populated after the analysis pipeline completes.
     n_particles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

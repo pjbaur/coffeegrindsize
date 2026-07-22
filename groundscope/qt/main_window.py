@@ -244,20 +244,17 @@ class MainWindow(QMainWindow):
                 notes=values.notes,
                 target_d50_um=values.target_d50_um,
                 target_tolerance_um=values.target_tolerance_um,
+                watch_folder=values.watch_folder,
             )
         except Exception as exc:  # noqa: BLE001 - a failed create must not leave a half-switched UI
             self._show_error(str(exc))
             return
         self._set_mode(SESSION)
-        if values.watch_folder:
-            # Deliberately not passed to start_session: that persists the folder without
-            # installing a watcher, so a bad path would leave the header claiming to watch a
-            # folder nothing is watching. enable_watch persists only on success.
-            try:
-                self.session_controller.enable_watch(values.watch_folder)
-            except (RuntimeError, ValueError) as exc:
-                self._show_error(str(exc))
-                return
+        if values.watch_folder and not self.session_controller.is_watching:
+            # The folder was asked for but nothing is watching it (not mounted yet, typo'd
+            # path). The cockpit has already put the reason in the status bar; overwriting it
+            # with "Session started" would report only the half that worked.
+            return
         self.statusBar().showMessage("Session started")
 
     def _import_shot(self) -> None:

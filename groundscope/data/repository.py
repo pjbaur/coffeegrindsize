@@ -246,6 +246,7 @@ _RUN_FIELDS: set[str] = {
     "distribution_tag",
     "session_id",
     "excluded",
+    "edited",
     "params_json",
     "psd_json",
 }

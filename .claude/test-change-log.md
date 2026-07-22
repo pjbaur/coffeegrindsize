@@ -419,3 +419,69 @@ Low, and specifically checked rather than assumed:
 - None. Three tests were *added* alongside these edits (`..._drawer_write_during_an_in_flight_shot...`,
   `..._many_discarded_shots_report_once_with_a_count`, `..._a_single_discarded_shot_still_reports_its_own_reason`)
   so the newly-specified behaviour is pinned rather than merely accommodated.
+
+---
+
+[2026-07-22 18:20] - Test Change: exclude/reanalyze signal waits + migration column assertions
+
+### Original Behavior
+1. `tests/qt/test_session_controller.py::test_exclude_run_marks_excluded` and
+   `::test_reanalyze_run_updates_metrics` each wrapped their call in
+   `qtbot.waitSignal(controller.session_changed, ...)`. After Phase 7a.3 those methods emit
+   `run_changed(run_id)` instead, so the waits would time out.
+2. `tests/data/test_sessions.py::test_ensure_schema_idempotent_and_adds_columns` and
+   `::test_ensure_schema_migrates_genuine_legacy_db` asserted the migrated column set as
+   `{"session_id", "excluded", "params_json", "psd_json"}`. Both passed; neither knew about the
+   new `edited` column.
+
+### Change Made
+1. `tests/qt/test_session_controller.py`: `waitSignal(controller.session_changed, ...)` →
+   `waitSignal(controller.run_changed, ...)` in both tests. Assertions untouched — both still
+   verify exactly the same persisted outcome (`session_runs` excluded/included counts; reloaded
+   `params_json`/`n_particles`/`psd_json`).
+2. `tests/data/test_sessions.py`: added `"edited"` to both asserted column sets, and extended the
+   legacy-DB test's `SELECT` to read `edited` back, asserting `edited == 0` — i.e. the ALTER's
+   `DEFAULT 0` actually backfilled the pre-existing row.
+
+### Justification
+Fixing the tests, not hiding a bug — the production requirement changed under (1) as directed by
+the 7a brief, and (2) is a strengthening, not a relaxation.
+
+1. Task 7a.3 splits `run_changed` out of `session_changed` deliberately: `session_changed` now
+   means only "a different session is active (or none)", because that is the only claim that
+   justifies the cockpit's destructive rail rebuild. These two tests were using `session_changed`
+   purely as "the operation finished and announced itself"; `run_changed` is that announcement
+   now. The signal being waited on is the *only* edit.
+2. `edited` is NOT NULL, unlike `session_id`. A migrated legacy row with NULL there would be
+   unreadable through the ORM, so the new assertion covers a failure mode the old column set
+   could not express.
+
+### Risk Assessment
+- Could (1) hide a bug? No, and it was checked rather than assumed: a separate NEW test,
+  `test_run_level_edits_emit_run_changed_and_never_session_changed`, asserts that all five
+  run-level methods emit `run_changed` and that `session_changed` fires zero times — so a
+  regression that re-emitted `session_changed` fails loudly instead of quietly satisfying a
+  relaxed wait. Mutation-checked: making `_set_run_excluded` emit `session_changed` again fails
+  `test_excluding_a_run_while_a_shot_is_in_flight_leaves_the_analyzing_chip_intact` (and only
+  that test), with the `ShotRail.mark_finished: no in-flight chip` warning in the captured log —
+  the exact downstream symptom.
+- Could (2) hide a bug? It can only reveal more: mutation-checked by dropping the `edited` entry
+  from `_NEW_RUN_COLUMNS`, which fails both migration tests.
+- Newly untested scenario: none. `session_changed` remains covered by
+  `test_session_changed_updates_header_and_target`,
+  `test_ending_the_session_clears_to_an_inactive_cockpit`,
+  `test_switching_sessions_drops_the_overlay_cache_but_excluding_a_run_does_not` and the resume
+  tests.
+
+### Linked Code Changes
+- `groundscope/qt/session_controller.py`: `run_changed = Signal(int)`; `exclude_run`,
+  `include_run`, `set_run_grind_setting`, `apply_run_edit`, `reanalyze_run` emit it instead of
+  `session_changed`.
+- `groundscope/data/db.py`: `("edited", "edited BOOLEAN NOT NULL DEFAULT 0")` in
+  `_NEW_RUN_COLUMNS`; `groundscope/data/models.py`: `Run.edited`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None. 21 tests were added alongside these edits, including one per changed behaviour.

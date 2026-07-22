@@ -949,6 +949,131 @@ def test_erasing_particles_updates_the_overlay_and_the_persisted_metrics(
         assert repository.get_run(db, run_id).n_particles == 1
 
 
+def test_excluding_a_run_while_a_shot_is_in_flight_leaves_the_analyzing_chip_intact(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """7a.3, the concrete bug the ``run_changed`` split exists to kill.
+
+    ``exclude_run`` used to re-emit ``session_changed``, and ``_on_session_changed`` rebuilds the
+    rail destructively — which took the in-flight shot's *path*-keyed chip with it, since no run
+    row exists yet to rebuild that chip from. The shot then finished into a rail that had lost
+    track of it (``ShotRail.mark_finished``'s lost-chip fallback).
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    stored = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
+    _repopulate(view)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_started, timeout=15000):
+        _accept_prompt(qtbot, view, "9.0")
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+
+    # Exclude a *different*, already-stored run while the shot is still in flight.
+    view.rail.chip_clicked.emit(stored)
+    view.drawer.exclude_button.setChecked(True)
+
+    assert good_image in view.rail._chips
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+    assert view.rail._chips[stored].property("excluded") is True
+
+    # ...and the shot still completes into that same chip, re-keyed to its run id.
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        pass
+    run_id = blocker.args[0].id
+    assert good_image not in view.rail._chips
+    assert view.rail._chips[run_id].property("state") == "ok"
+
+
+def test_reanalyzing_keeps_the_open_drawers_tools_live_on_the_fresh_geometry(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """7a.5: a re-analysis computes exactly the geometry the tools need, so switching them off
+    right afterwards was throwing away the answer. ``reanalyze_run`` now announces the new state
+    via ``shot_analyzed`` and the cockpit re-decides from the refilled cache."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    assert view.drawer.erase_button.isEnabled()
+    stale_state = view._overlay_states[run_id]
+
+    view.drawer.reanalyze_button.click()
+
+    assert view._overlay_states[run_id] is not stale_state  # cache refilled, not invalidated
+    assert view.drawer.erase_button.isEnabled()
+    assert view.drawer.region_button.isEnabled()
+    assert not view.drawer.tools_hint_label.isVisible()
+    assert len(view.drawer.viewer._cluster_items) == 2  # overlay redrawn from the new state
+
+
+def test_reanalyzing_a_resumed_run_brings_its_detection_tools_back(qtbot, view, controller, burr_set_id, good_image):
+    """The everyday payoff: a run from a resumed session has no cached geometry, so its tools
+    open disabled with the "Re-analyze to recompute it" hint. Doing exactly that must work."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id, image_path=good_image)
+    _repopulate(view)
+
+    view.rail.chip_clicked.emit(run_id)
+    assert not view.drawer.erase_button.isEnabled()
+
+    view.drawer.reanalyze_button.click()
+
+    assert view.drawer.erase_button.isEnabled()
+    assert view.drawer.region_button.isEnabled()
+    assert len(view.drawer.viewer._cluster_items) == 2
+
+
+def test_selecting_a_region_in_the_drawer_re_detects_and_persists(
+    qtbot, view, controller, burr_set_id, good_image, session_factory
+):
+    """The viewer emits a list of ``(x, y)`` image points for a region; the cockpit used to try
+    to unpack that into two values, so every real selection raised inside the slot."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+
+    view.rail.chip_clicked.emit(run_id)
+    messages: list[str] = []
+    view.status_message.connect(messages.append)
+
+    # A box around the circle at (25, 25); the one at (75, 75) falls outside it.
+    view.drawer.region_selected.emit([(10.0, 10.0), (45.0, 10.0), (45.0, 45.0), (10.0, 45.0)])
+
+    assert len(view.drawer.viewer._cluster_items) == 1
+    assert any("1 particles" in message for message in messages)
+    with session_scope(session_factory) as db:
+        run = repository.get_run(db, run_id)
+        assert run.n_particles == 1
+        assert run.edited is True
+
+
+def test_erasing_particles_marks_the_run_as_edited(qtbot, view, controller, burr_set_id, good_image, session_factory):
+    """7a.6: nothing persists the erase itself, so the row records that it happened."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        _accept_prompt(qtbot, view, "6.0")
+    run_id = blocker.args[0].id
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id).edited is False
+
+    view.rail.chip_clicked.emit(run_id)
+    view.drawer.erase_requested.emit(25.0, 25.0, 12.0)
+
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id).edited is True
+
+
 def test_closing_the_drawer_forgets_its_run(view, controller, burr_set_id):
     controller.start_session(burr_set_id)
     run_id = _persist_run(controller.session_factory, burr_set_id, controller.active_session.id)
@@ -1084,6 +1209,48 @@ def test_new_session_with_an_unusable_watch_folder_leaves_the_toggle_off(window,
     assert window.session_controller.active_session is not None
     assert window.session_controller._watcher is None
     assert not window.session_view.header.watch_toggle.isChecked()
+
+
+def test_new_session_hands_the_watch_folder_to_start_session_itself(window, burr_set_id, tmp_path, monkeypatch):
+    """7a.1: the folder now rides on ``start_session``; the window no longer has to follow up
+    with its own ``enable_watch`` call to undo ``start_session``'s tear-down."""
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(burr_set_id=burr_set_id, watch_folder=str(folder))
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    real_start = window.session_controller.start_session
+    recorded: dict[str, Any] = {}
+
+    def recording_start(*args, **kwargs):
+        recorded.update(kwargs)
+        return real_start(*args, **kwargs)
+
+    monkeypatch.setattr(window.session_controller, "start_session", recording_start)
+
+    window._new_session()
+
+    assert recorded["watch_folder"] == str(folder)
+    assert window.session_controller.is_watching
+    assert window.session_controller.active_session.watch_folder == str(folder)
+
+
+def test_new_session_with_an_unusable_watch_folder_still_reports_why(window, burr_set_id, tmp_path, monkeypatch):
+    """The "Session started" banner must not paper over a watch folder that never started."""
+    from groundscope.qt import main_window as module
+    from groundscope.qt.dialogs.new_session import NewSessionValues
+
+    _FakeNewSessionDialog.values_to_return = NewSessionValues(
+        burr_set_id=burr_set_id, watch_folder=str(tmp_path / "nope")
+    )
+    monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
+
+    window._new_session()
+
+    assert "nope" in window.statusBar().currentMessage()
 
 
 def test_import_shot_in_session_mode_uses_the_cockpit_flow_not_the_library_loader(

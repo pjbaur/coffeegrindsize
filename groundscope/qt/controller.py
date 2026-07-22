@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image
 from PySide6.QtCore import QObject, Signal
 from sqlalchemy.orm import Session, sessionmaker
@@ -86,13 +87,9 @@ class QtAnalysisController(QObject):
         self.emit_state_changed()
 
     def set_region_polygon(self, points: list[tuple[float, float]]) -> None:
-        if len(points) < 3:
+        alpha, beta = polygon_arrays(points)
+        if alpha is None:
             return
-        polygon = list(points)
-        if polygon[0] != polygon[-1]:
-            polygon.append(polygon[0])
-        alpha = np.array([point[0] for point in polygon], dtype=float)
-        beta = np.array([point[1] for point in polygon], dtype=float)
         self.controller.set_region_polygon(alpha, beta)
         self.status_changed.emit("Analysis region selected")
         self.emit_state_changed()
@@ -194,6 +191,32 @@ class QtAnalysisController(QObject):
             return
         self._selected_run_id = run_id
         self.selected_run_changed.emit(run_id)
+
+
+def polygon_arrays(
+    points: Any,
+) -> tuple[NDArray[np.floating[Any]], NDArray[np.floating[Any]]] | tuple[None, None]:
+    """Split an ``ImageViewer`` region selection into the analysis layer's alpha/beta arrays.
+
+    The viewer emits a flat list of ``(x, y)`` image coordinates; ``threshold_image_data`` wants
+    two parallel float arrays and a closed ring. ``(None, None)`` comes back for anything that
+    isn't a usable polygon — no selection at all, or fewer than three points — which is also how
+    a caller says "no region, use the whole image".
+
+    Shared by both Qt controllers: the Library workspace (``QtAnalysisController``) and the
+    cockpit's inspect drawer (``SessionController.redetect_in_region``) get the same list from
+    the same widget, so they must agree on how to read it.
+    """
+    if not points:
+        return None, None
+    polygon = list(points)
+    if len(polygon) < 3:
+        return None, None
+    if polygon[0] != polygon[-1]:
+        polygon.append(polygon[0])
+    alpha = np.array([point[0] for point in polygon], dtype=float)
+    beta = np.array([point[1] for point in polygon], dtype=float)
+    return alpha, beta
 
 
 def first_image_path_from_mime(mime_data: Any) -> str | None:

@@ -186,7 +186,7 @@ def test_exclude_run_marks_excluded(qtbot, controller, burr_set_id, good_image, 
         controller.submit_shot(good_image)
     run_id = blocker.args[0].id
 
-    with qtbot.waitSignal(controller.session_changed, timeout=5000):
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
         controller.exclude_run(run_id)
 
     with session_scope(session_factory) as session_db:
@@ -204,7 +204,7 @@ def test_reanalyze_run_updates_metrics(qtbot, controller, burr_set_id, good_imag
         controller.submit_shot(good_image)
     run_id = blocker.args[0].id
 
-    with qtbot.waitSignal(controller.session_changed, timeout=10000):
+    with qtbot.waitSignal(controller.run_changed, timeout=10000):
         controller.reanalyze_run(run_id, params_json=dict(_CALIBRATION_PARAMS))
 
     reloaded = load_run(session_factory, run_id)
@@ -527,3 +527,286 @@ def test_resume_session_restores_calibration(qtbot, controller, burr_set_id, goo
     with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
         controller.submit_shot(good_image)
     assert blocker.args[0].session_id == session.id
+
+
+# ---------------------------------------------------------------------------
+# Phase 7a — run-level edits behind the controller
+# ---------------------------------------------------------------------------
+def _analyze_one(qtbot, controller, image) -> tuple[int, object]:
+    """Submit one shot and return its ``(run id, AnalysisState)``.
+
+    The state comes from ``shot_analyzed``; it is the same object the cockpit caches for the
+    inspect drawer's overlay, and the only source of cluster geometry the edit methods can act
+    on (nothing persists it).
+    """
+    states: list = []
+    controller.shot_analyzed.connect(lambda _run_id, state: states.append(state))
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        controller.submit_shot(image)
+    return blocker.args[0].id, states[-1]
+
+
+def test_run_level_edits_emit_run_changed_and_never_session_changed(
+    qtbot, controller, burr_set_id, good_image, session_factory
+):
+    """7a.3: a run edit is not a session change.
+
+    The cockpit hangs its *destructive* rail rebuild off ``session_changed`` (it is the only
+    signal that means "different runs entirely"), so re-emitting it for a one-run edit took out
+    the path-keyed chips of shots still queued or in flight. ``run_changed`` is the narrow
+    counterpart; ``session_changed`` now means only "a different session is active, or none".
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, state = _analyze_one(qtbot, controller, good_image)
+
+    changed: list[int] = []
+    sessions: list = []
+    controller.run_changed.connect(changed.append)
+    controller.session_changed.connect(sessions.append)
+
+    controller.exclude_run(run_id)
+    controller.include_run(run_id)
+    controller.set_run_grind_setting(run_id, "7.5")
+    controller.apply_run_edit(run_id, state)
+    controller.reanalyze_run(run_id, params_json=None)
+
+    assert changed == [run_id] * 5
+    assert sessions == []
+
+
+def test_include_run_is_the_un_exclude_counterpart(qtbot, controller, burr_set_id, good_image, session_factory):
+    """7a.2: the view used to reach past the controller into ``repository.set_run_excluded``
+    for this one direction, because no controller method existed for it."""
+    session = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, _state = _analyze_one(qtbot, controller, good_image)
+
+    controller.exclude_run(run_id)
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
+        controller.include_run(run_id)
+
+    with session_scope(session_factory) as session_db:
+        assert len(repository.session_runs(session_db, session.id)) == 1  # back in the included set
+
+
+def test_set_run_grind_setting_persists_the_value(qtbot, controller, burr_set_id, good_image, session_factory):
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, _state = _analyze_one(qtbot, controller, good_image)
+
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
+        controller.set_run_grind_setting(run_id, "coarse-ish")
+    assert load_run(session_factory, run_id).grind_setting == "coarse-ish"
+
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
+        controller.set_run_grind_setting(run_id, None)
+    assert load_run(session_factory, run_id).grind_setting is None
+
+
+def test_erase_then_apply_run_edit_persists_metrics_and_marks_the_run_edited(
+    qtbot, controller, burr_set_id, good_image, session_factory
+):
+    """7a.6: the edit itself is not storable (no cluster geometry is persisted), so the row
+    records *that* it was edited — otherwise a later Re-analyze silently reverts it."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, state = _analyze_one(qtbot, controller, good_image)
+    assert load_run(session_factory, run_id).edited is False
+
+    erased = controller.erase_in_circle(state, 25.0, 25.0, 12.0)  # one of the two synthetic circles
+    assert erased == 1
+
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
+        controller.apply_run_edit(run_id, state)
+
+    reloaded = load_run(session_factory, run_id)
+    assert reloaded.n_particles == 1
+    assert reloaded.edited is True
+
+
+def test_reanalyze_run_clears_the_edited_marker(qtbot, controller, burr_set_id, good_image, session_factory):
+    """A re-analysis recomputes from the stored image, superseding the manual edit."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, state = _analyze_one(qtbot, controller, good_image)
+    controller.erase_in_circle(state, 25.0, 25.0, 12.0)
+    controller.apply_run_edit(run_id, state)
+    assert load_run(session_factory, run_id).edited is True
+
+    with qtbot.waitSignal(controller.run_changed, timeout=10000):
+        controller.reanalyze_run(run_id, params_json=dict(_CALIBRATION_PARAMS))
+
+    reloaded = load_run(session_factory, run_id)
+    assert reloaded.edited is False
+    assert reloaded.n_particles == 2  # the erase is gone, as the cleared marker says
+
+
+def test_redetect_in_region_narrows_the_state_without_touching_the_db(
+    qtbot, controller, burr_set_id, good_image, session_factory
+):
+    """7a.2: detection sits behind the controller, but persisting stays a separate, explicit
+    step — the erase path only writes when it actually removed something.
+
+    ``points`` is the viewer's list of ``(x, y)`` image coordinates, the same shape
+    ``QtAnalysisController.set_region_polygon`` takes; the session view used to try to unpack it
+    into two values, which raised for every real (>= 3 point) selection.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, state = _analyze_one(qtbot, controller, good_image)
+
+    # A box around the circle at (25, 25); the one at (75, 75) falls outside it.
+    controller.redetect_in_region(state, [(10.0, 10.0), (45.0, 10.0), (45.0, 45.0), (10.0, 45.0)])
+
+    assert state.nclusters == 1
+    assert load_run(session_factory, run_id).n_particles == 2  # nothing persisted yet
+    assert load_run(session_factory, run_id).edited is False
+
+
+def test_apply_run_edit_with_every_cluster_erased_persists_an_empty_run(
+    qtbot, controller, burr_set_id, good_image, session_factory
+):
+    """Erasing everything is a legitimate (if drastic) edit, not an error.
+
+    ``compute_distribution_metrics`` answers a zero-cluster state with n=0 and NaN percentiles
+    rather than raising, and ``psd_snapshot`` documents that it returns None instead of raising,
+    so the row ends up honestly empty — and still marked ``edited``, which is what says the
+    emptiness was the user's doing rather than a failed detection.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, state = _analyze_one(qtbot, controller, good_image)
+    controller.erase_in_circle(state, 25.0, 25.0, 200.0)  # wide enough to catch both circles
+    assert state.nclusters == 0
+
+    with qtbot.waitSignal(controller.run_changed, timeout=5000):
+        controller.apply_run_edit(run_id, state)
+
+    reloaded = load_run(session_factory, run_id)
+    assert reloaded.n_particles == 0
+    assert reloaded.d50_um is None
+    assert reloaded.psd_json is None
+    assert reloaded.edited is True
+
+
+def test_reanalyze_run_emits_shot_analyzed_with_the_fresh_state(qtbot, controller, burr_set_id, good_image):
+    """7a.5: re-analysis produces exactly the geometry the overlay/tool cache wants, so it
+    announces it the same way the shot path does. Still non-terminal: no shot was queued here."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, _state = _analyze_one(qtbot, controller, good_image)
+
+    terminal: list = []
+    controller.shot_finished.connect(terminal.append)
+    controller.shot_failed.connect(lambda *args: terminal.append(args))
+
+    with qtbot.waitSignal(controller.shot_analyzed, timeout=10000) as blocker:
+        controller.reanalyze_run(run_id, params_json=dict(_CALIBRATION_PARAMS))
+
+    emitted_id, state = blocker.args
+    assert emitted_id == run_id
+    assert state.nclusters == 2
+    assert terminal == []  # shot_analyzed stays a non-terminal companion
+
+
+@pytest.mark.qt_no_exception_capture  # the raise below is the point of the test, not a failure
+def test_a_raising_shot_analyzed_consumer_cannot_cost_reanalyze_its_run_changed(
+    qtbot, controller, burr_set_id, good_image
+):
+    """The guarded-emit pattern from the shot path applies here too."""
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    run_id, _state = _analyze_one(qtbot, controller, good_image)
+
+    def boom(_run_id, _state):
+        raise RuntimeError("consumer exploded")
+
+    controller.shot_analyzed.connect(boom)
+    changed: list[int] = []
+    controller.run_changed.connect(changed.append)
+
+    controller.reanalyze_run(run_id, params_json=dict(_CALIBRATION_PARAMS))
+
+    assert changed == [run_id]
+
+
+# ---------------------------------------------------------------------------
+# Phase 7a — structured discard information
+# ---------------------------------------------------------------------------
+def test_shots_discarded_carries_the_paths_and_the_cause_structurally(qtbot, controller, burr_set_id):
+    """7a.4: the aggregate cause arrives as data, not as ``reason.split(";")[0]``.
+
+    The per-path ``shot_failed`` keeps firing alongside it — one terminal signal per queued
+    shot is what queue-depth accounting counts on.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller._busy = True  # so the submissions below queue rather than dispatch
+    for path in ("a.png", "b.png", "c.png"):
+        controller._queue.append(path)
+        controller.shot_queued.emit(path)
+
+    bursts: list[tuple[list[str], str]] = []
+    failed: list[str] = []
+    controller.shots_discarded.connect(lambda paths, cause: bursts.append((list(paths), cause)))
+    controller.shot_failed.connect(lambda path, _reason: failed.append(path))
+
+    controller.end_session()
+
+    assert bursts == [(["a.png", "b.png", "c.png"], "Session ended")]
+    assert failed == ["a.png", "b.png", "c.png"]
+
+
+def test_no_discard_signal_when_the_queue_was_already_empty(qtbot, controller, burr_set_id):
+    controller.start_session(burr_set_id)
+    bursts: list = []
+    controller.shots_discarded.connect(lambda paths, cause: bursts.append((paths, cause)))
+
+    controller.end_session()
+
+    assert bursts == []
+
+
+# ---------------------------------------------------------------------------
+# Phase 7a — start_session(watch_folder=...) matches resume_session
+# ---------------------------------------------------------------------------
+def test_start_session_with_a_watch_folder_actually_watches_it(qtbot, controller, burr_set_id, tmp_path):
+    """7a.1: start_session persisted the folder and then tore the watcher down, so the header
+    read the row and announced it was watching a folder nothing was watching."""
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+
+    with qtbot.waitSignal(controller.watch_folder_changed, timeout=2000) as blocker:
+        controller.start_session(burr_set_id, watch_folder=str(folder))
+
+    assert blocker.args == [str(folder)]
+    assert controller.is_watching
+    assert controller.active_session.watch_folder == str(folder)
+
+
+def test_start_session_with_a_missing_watch_folder_reports_it_instead_of_watching(
+    qtbot, controller, burr_set_id, tmp_path
+):
+    """Same shape as resume_session's not-mounted-yet branch: report, keep the setting, retry later."""
+    missing = str(tmp_path / "not-mounted-yet")
+
+    with qtbot.waitSignal(controller.watch_folder_lost, timeout=2000) as blocker:
+        controller.start_session(burr_set_id, watch_folder=missing)
+
+    assert blocker.args == [missing]
+    assert not controller.is_watching
+    assert controller.active_session.watch_folder == missing
+
+
+def test_starting_a_session_without_a_watch_folder_stops_any_previous_watch(
+    qtbot, controller, burr_set_id, second_burr_set_id, tmp_path
+):
+    folder = tmp_path / "airdrop"
+    folder.mkdir()
+    controller.start_session(burr_set_id, watch_folder=str(folder))
+    assert controller.is_watching
+
+    controller.start_session(second_burr_set_id)
+
+    assert not controller.is_watching

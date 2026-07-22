@@ -182,6 +182,62 @@ def apply_data_dir_env(data_dir: str | Path | None) -> None:
         os.environ[storage.ENV_OVERRIDE] = str(Path(data_dir).expanduser())
 
 
+# ---------------------------------------------------------------------------
+# Delete + orphaned-asset cleanup
+#
+# The ORM cascade (see ``repository.delete_session`` et al.) removes DB rows fine on its own,
+# but it does not know about the image/thumbnail files a run's rows point at, so those would be
+# left behind on disk forever. Each function below collects every descendant run's asset paths
+# BEFORE calling the cascading delete — the rows (and the paths on them) are gone afterwards —
+# deletes the rows, then removes the files. A failed or refused file removal
+# (``storage.delete_run_assets``) never raises, so it can never abort a DB delete that already
+# committed.
+# ---------------------------------------------------------------------------
+def _run_assets(runs: Any) -> list[tuple[str, str | None]]:
+    return [(str(run.image_path), run.thumbnail_path) for run in runs]
+
+
+def delete_run_and_assets(session_factory: sessionmaker[Session], run_id: int) -> None:
+    """Delete one run's DB row and its stored image/thumbnail files."""
+    with session_scope(session_factory) as session:
+        run = repository.get_run(session, int(run_id))
+        assets = _run_assets([run] if run is not None else [])
+        repository.delete_run(session, int(run_id))  # raises ValueError if missing
+    for image_path, thumbnail_path in assets:
+        storage.delete_run_assets(image_path, thumbnail_path)
+
+
+def delete_session_and_assets(session_factory: sessionmaker[Session], session_id: int) -> None:
+    """Delete a session, its runs (ORM cascade), and every one of those runs' asset files."""
+    with session_scope(session_factory) as session:
+        assets = _run_assets(repository.session_runs(session, int(session_id), include_excluded=True))
+        repository.delete_session(session, int(session_id))  # raises ValueError if missing
+    for image_path, thumbnail_path in assets:
+        storage.delete_run_assets(image_path, thumbnail_path)
+
+
+def delete_burr_set_and_assets(session_factory: sessionmaker[Session], burr_set_id: int) -> None:
+    """Delete a burr set, its sessions and runs (ORM cascade), and their asset files."""
+    with session_scope(session_factory) as session:
+        assets = _run_assets(repository.list_runs_for_burr_set(session, int(burr_set_id)))
+        repository.delete_burr_set(session, int(burr_set_id))  # raises ValueError if missing
+    for image_path, thumbnail_path in assets:
+        storage.delete_run_assets(image_path, thumbnail_path)
+
+
+def delete_grinder_and_assets(session_factory: sessionmaker[Session], grinder_id: int) -> None:
+    """Delete a grinder, everything under it (ORM cascade), and their asset files."""
+    with session_scope(session_factory) as session:
+        assets = [
+            asset
+            for burr_set in repository.list_burr_sets(session, int(grinder_id))
+            for asset in _run_assets(repository.list_runs_for_burr_set(session, burr_set.id))
+        ]
+        repository.delete_grinder(session, int(grinder_id))  # raises ValueError if missing
+    for image_path, thumbnail_path in assets:
+        storage.delete_run_assets(image_path, thumbnail_path)
+
+
 def _finite_or_none(value: float) -> float | None:
     return float(value) if math.isfinite(value) else None
 
@@ -249,6 +305,10 @@ __all__ = [
     "SavedRun",
     "apply_data_dir_env",
     "default_qt_session_factory",
+    "delete_burr_set_and_assets",
+    "delete_grinder_and_assets",
+    "delete_run_and_assets",
+    "delete_session_and_assets",
     "load_run",
     "loaded_run_from_model",
     "run_metrics_payload",

@@ -35,6 +35,7 @@ from sqlalchemy.orm import selectinload
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import BurrSet, Grinder, Session
+from groundscope.qt import run_lifecycle
 from groundscope.qt.controller import first_image_path_from_mime
 from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog
 from groundscope.qt.dialogs.new_session import NewSessionDialog
@@ -55,14 +56,18 @@ _RENAME_SPEC: dict[str, tuple[Any, Any, str, str]] = {
     NODE_SESSION: (repository.get_session, repository.update_session, "bean", "Bean"),
 }
 
-# Which repository call actually removes each node kind. Every one of them cascades downward
-# through the ORM relationships defined in ``data/models.py`` (Phase 1) — this table adds no
-# cascade behaviour, it just names the entry point that triggers it.
+# Which lifecycle call actually removes each node kind. Every one of them cascades downward
+# through the ORM relationships defined in ``data/models.py`` (Phase 1) for the DB rows, and
+# additionally removes every deleted run's stored image/thumbnail files (Phase 8b.1) — this
+# table adds no behaviour of its own, it just names the entry point that triggers both. Unlike
+# the plain ``repository.delete_*`` functions, these take the session *factory*, not an open
+# session: each one owns its own ``session_scope`` so it can collect asset paths before the
+# cascade delete removes the rows that hold them.
 _DELETERS: dict[str, Any] = {
-    NODE_GRINDER: repository.delete_grinder,
-    NODE_BURR_SET: repository.delete_burr_set,
-    NODE_SESSION: repository.delete_session,
-    NODE_RUN: repository.delete_run,
+    NODE_GRINDER: run_lifecycle.delete_grinder_and_assets,
+    NODE_BURR_SET: run_lifecycle.delete_burr_set_and_assets,
+    NODE_SESSION: run_lifecycle.delete_session_and_assets,
+    NODE_RUN: run_lifecycle.delete_run_and_assets,
 }
 
 
@@ -396,8 +401,7 @@ class MainWindow(QMainWindow):
             # session that no longer exists, still watching a folder for shots it cannot save.
             self.session_controller.end_session()
         try:
-            with session_scope(self.session_factory) as session:
-                deleter(session, int(item_id))
+            deleter(self.session_factory, int(item_id))
         except ValueError as exc:
             self._show_error(str(exc))
             return

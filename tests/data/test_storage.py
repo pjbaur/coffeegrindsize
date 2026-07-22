@@ -70,3 +70,62 @@ def test_make_thumbnail_writes_jpeg(isolated_data_dir, tmp_path):
 def test_make_thumbnail_missing_raises(isolated_data_dir, tmp_path):
     with pytest.raises(FileNotFoundError):
         storage.make_thumbnail(tmp_path / "nope.png")
+
+
+def test_delete_run_assets_removes_both_files(isolated_data_dir, tmp_path):
+    src = tmp_path / "input.png"
+    Image.new("RGB", (8, 8), (255, 255, 255)).save(src)
+    image = storage.copy_image_into_storage(src)
+    thumb = storage.make_thumbnail(image)
+    assert image.exists()
+    assert thumb.exists()
+
+    storage.delete_run_assets(str(image), str(thumb))
+
+    assert not image.exists()
+    assert not thumb.exists()
+
+
+def test_delete_run_assets_tolerates_a_missing_thumbnail(isolated_data_dir, tmp_path):
+    src = tmp_path / "input.png"
+    Image.new("RGB", (8, 8), (255, 255, 255)).save(src)
+    image = storage.copy_image_into_storage(src)
+
+    storage.delete_run_assets(str(image), None)
+
+    assert not image.exists()
+
+
+def test_delete_run_assets_already_gone_is_a_noop(isolated_data_dir):
+    missing_image = storage.images_dir() / "missing.png"
+    missing_thumb = storage.thumbnails_dir() / "missing.jpg"
+
+    storage.delete_run_assets(str(missing_image), str(missing_thumb))  # must not raise
+
+
+def test_delete_run_assets_accepts_none_for_both(isolated_data_dir):
+    storage.delete_run_assets(None, None)  # must not raise
+
+
+def test_delete_run_assets_refuses_a_path_outside_the_managed_dirs(isolated_data_dir, tmp_path):
+    outside_image = tmp_path / "not_managed.png"
+    outside_image.write_bytes(b"fake")
+    outside_thumb = tmp_path / "not_managed.jpg"
+    outside_thumb.write_bytes(b"fake")
+
+    storage.delete_run_assets(str(outside_image), str(outside_thumb))
+
+    assert outside_image.exists()
+    assert outside_thumb.exists()
+
+
+def test_delete_run_assets_refuses_a_thumbnail_path_inside_images_dir(isolated_data_dir, tmp_path):
+    """Each path is checked against *its own* managed dir — a thumbnail path cannot smuggle
+    itself in by pointing at the images dir instead."""
+    src = tmp_path / "input.png"
+    Image.new("RGB", (8, 8), (255, 255, 255)).save(src)
+    image = storage.copy_image_into_storage(src)
+
+    storage.delete_run_assets(None, str(image))
+
+    assert image.exists()

@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
 pytest.importorskip("PySide6")
@@ -26,7 +27,7 @@ pytest.importorskip("pytestqt")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from groundscope.data import repository
+from groundscope.data import repository, storage
 from groundscope.data.db import session_scope
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION
@@ -148,6 +149,21 @@ def _run(db, burr_set_id: int, session_id: int | None, **fields: Any) -> int:
     )
     defaults.update(fields)
     return repository.create_run(db, burr_set_id=burr_set_id, **defaults).id
+
+
+def _run_with_real_files(db, burr_set_id: int, session_id: int | None, tmp_path, *, name: str, **fields):
+    """Like ``_run``, but ``image_path``/``thumbnail_path`` point at real copied-in files.
+
+    Phase 8b.1's orphaned-asset cleanup needs files that actually exist in ``storage`` to prove
+    they get removed; ``_run``'s fake ``/nonexistent/shot.png`` paths (deliberately outside
+    storage) exercise the "refuse to delete anything outside the managed dirs" guard instead.
+    """
+    src = tmp_path / name
+    Image.new("RGB", (8, 8), (255, 255, 255)).save(src)
+    image = storage.copy_image_into_storage(src)
+    thumb = storage.make_thumbnail(image)
+    run_id = _run(db, burr_set_id, session_id, image_path=str(image), thumbnail_path=str(thumb), **fields)
+    return run_id, image, thumb
 
 
 def _line_count(chart) -> int:  # noqa: ANN001
@@ -521,6 +537,50 @@ def test_deleting_a_burr_set_holding_the_active_session_ends_it_first(window, se
 
     assert "running right now" in prompts[0]
     assert window.session_controller.active_session is None
+
+
+def test_deleting_a_run_removes_its_stored_image_and_thumbnail(window, seeded, session_factory, monkeypatch, tmp_path):
+    """8b.1: the DB cascade alone leaves copied-in image/thumbnail files behind forever; the
+    delete flow must remove them too, and only them (a sibling run's files must survive)."""
+    with session_scope(session_factory) as db:
+        run_id, image, thumb = _run_with_real_files(
+            db, seeded["burr_set_id"], seeded["newest_session_id"], tmp_path, name="doomed.png"
+        )
+        _sibling_id, sibling_image, sibling_thumb = _run_with_real_files(
+            db, seeded["burr_set_id"], seeded["newest_session_id"], tmp_path, name="sibling.png"
+        )
+    assert image.exists() and thumb.exists()
+
+    _accept_next_question(monkeypatch, QMessageBox.StandardButton.Yes)
+    window.library_view.sidebar.delete_requested.emit(NODE_RUN, run_id)
+
+    with session_scope(session_factory) as db:
+        assert repository.get_run(db, run_id) is None
+    assert not image.exists()
+    assert not thumb.exists()
+    assert sibling_image.exists()
+    assert sibling_thumb.exists()
+
+
+def test_deleting_a_session_removes_every_one_of_its_runs_stored_files(
+    window, seeded, session_factory, monkeypatch, tmp_path
+):
+    with session_scope(session_factory) as db:
+        _r1, image1, thumb1 = _run_with_real_files(
+            db, seeded["burr_set_id"], seeded["newest_session_id"], tmp_path, name="a.png"
+        )
+        _r2, image2, thumb2 = _run_with_real_files(
+            db, seeded["burr_set_id"], seeded["newest_session_id"], tmp_path, name="b.png"
+        )
+
+    _accept_next_question(monkeypatch, QMessageBox.StandardButton.Yes)
+    window.library_view.sidebar.delete_requested.emit(NODE_SESSION, seeded["newest_session_id"])
+
+    with session_scope(session_factory) as db:
+        assert repository.get_session(db, seeded["newest_session_id"]) is None
+    for image, thumb in ((image1, thumb1), (image2, thumb2)):
+        assert not image.exists()
+        assert not thumb.exists()
 
 
 def test_delete_drops_the_detail_pane_back_to_the_placeholder(window, seeded, monkeypatch):

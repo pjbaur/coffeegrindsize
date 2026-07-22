@@ -2143,3 +2143,104 @@ Addressing `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-m
     tests, 0 net test-count change from the stepper-assertion removal since the host test survived);
     golden snapshot (`tests/test_snapshot.py`) unchanged/passing; `ruff check .` clean; `ruff format
     --check` clean; `python -c "from groundscope.qt.app import main"` imports cleanly.
+
+---
+
+[2026-07-22 12:27] - Phase 5 review fixes (C1, I1, I2, M1-M5)
+
+### Context
+- Team-lead review of commit `3c05db1e` (full review:
+  `scratchpad/task-5-review.md`) found the reparenting, mode-switch sync, launch rule, and test
+  integrity all correct, but one Critical and two Important findings blocked sign-off. This entry
+  covers the fix round.
+
+### Actions Taken
+- **C1 (Critical) — Threshold/Detect had no successor after the toolbar was removed.**
+  `groundscope/qt/main_window.py`: added an `&Analyze` menu (`_build_menus`) with `threshold_action`
+  → `self.controller.apply_threshold` and `detect_action` → `self.controller.detect_particles` —
+  the exact two controller methods the review confirmed had zero non-application callers left.
+  Gated to Library mode only (`_update_analyze_actions_enabled`, wired to
+  `stack.currentChanged` in `_build_central`, plus one explicit call at the end of `__init__` since
+  `currentChanged` does not fire when the launch rule lands on the stack's already-default index).
+  New tests in `tests/qt/test_phase_d.py`: `test_analyze_menu_actions_run_threshold_and_detect`
+  (drives both actions on a loaded image, asserts `state.img_threshold`/`state.nclusters` populate)
+  and `test_analyze_actions_disabled_outside_library_mode` (gate flips correctly across
+  `_set_mode(SESSION)`/`_set_mode(LIBRARY)`). Verified with a grep that
+  `controller.apply_threshold`/`detect_particles` now have non-test callers again
+  (`main_window.py:107,111`, alongside the pre-existing `session_controller.py` worker-thread calls).
+  **This is a bridge**, not a permanent design: Phase 6's Session auto-pipeline and Phase 7's inspect
+  drawer are the real destinations for this functionality per spec §1/§2. Phase 7/8 should reassess
+  whether a manual Analyze menu still earns its place once Library mode gets its own detail-pane
+  actions — do not delete it before then; each phase must leave working software, and today it is
+  the only path from "image loaded in Library" to "particles detected."
+- **I1 (Important) — bare `MainWindow()` in tests ran the launch rule against the developer's real
+  on-disk DB.** `tests/qt/test_smoke.py::test_main_window_constructs` and
+  `tests/qt/test_phase_d.py::test_main_window_load_image_updates_viewer` now take the
+  `session_factory` fixture (`tests/conftest.py:70`) and pass it through, matching every other
+  `MainWindow(...)` construction in the Qt suite. Logged in `.claude/test-change-log.md` (input
+  change, not an assertion change — still logged per the "changed test inputs" rule).
+- **I2 (Important) — reference-line/region/erase modes are unreachable; recording the obligation,
+  not touching the code.** `StepPanel` held the only buttons emitting `mode_requested`, and
+  `ImageViewer` has no other mode entry point. The three connections at
+  `main_window.py:157-159` (`region_polygon_selected`, `erase_requested`, `reference_line_selected`)
+  and `_reference_line_selected` are therefore dead wiring at HEAD — nothing in the running app can
+  trigger `SELECT_REFERENCE`/`SELECT_REGION`/`ERASE`, so pixel-scale calibration is unavailable
+  until Phase 6 ships the calibration sheet (spec §2). Per review instruction, left the connections
+  in place rather than ripping them out — **Phase 6 must make the calibration sheet the entry point
+  for these three modes** (reusing `ImageViewer` in `SELECT_REFERENCE` mode per the plan's task 6.6),
+  and Phase 6/8 should then decide whether the three `main_window.py` connections stay, move into
+  the calibration sheet/inspect drawer, or are removed. Flagging here so this does not get lost.
+- **M1 (Minor) — QSS `:first-of-type`/`:last-of-type` are not valid Qt Style Sheet pseudo-states.**
+  `groundscope/qt/widgets/mode_switch.py`: each button now gets a `segment` dynamic property
+  (`"first"`/`"last"`), set once in `__init__`, mirroring `stepperPill`'s convention.
+  `resources/styles/groundscope.qss`: selectors changed to `[modeSwitchButton="true"][segment="first"]`
+  / `[segment="last"]`; the segmented control now actually renders with rounded outer corners.
+- **M2/M3 (Minor) — `set_mode`'s no-re-emit guarantee was untested, and the smoke test reached into
+  a private attribute.** Added `ModeSwitch.click(index)` (goes through the real button-click path,
+  unlike `set_mode`) and repointed `tests/qt/test_smoke.py::test_mode_switch_toggles_stacked_index`
+  at it instead of `window.mode_switch._buttons[...]`. Added
+  `test_mode_switch_set_mode_does_not_reemit_mode_changed` (`qtbot.assertNotEmitted`) and
+  `test_mode_switch_reclicking_active_segment_does_not_reemit` (covers M5 too).
+- **M4/M5 (Minor) — `set_mode` edge cases; re-clicking the active segment re-emitted.**
+  `mode_switch.py::set_mode` now bounds-checks `index` (raises `ValueError`) and always calls
+  `_restyle()` even on the already-checked early-out, so a stale `active` dynamic property can
+  self-correct. `_on_clicked` now tracks `_last_emitted_index` and skips emitting `mode_changed`
+  when the click didn't actually change the segment (`QButtonGroup.idClicked` fires on every click
+  in an exclusive group, including a re-click of the already-checked button).
+- Deferred per review instruction: M6 (two SQLAlchemy engines against one SQLite file) and M7
+  (`LibraryView` as an attribute bag) — both explicitly left for the whole-branch review.
+
+### Decisions
+- **Analyze-menu gating uses both a signal connection and an explicit post-launch-rule call**,
+  rather than either alone: `QStackedWidget.currentChanged` only fires on an actual index change, so
+  relying on it alone would leave the actions at their `QAction` default (enabled) whenever the
+  launch rule's chosen mode happens to match the stack's pre-existing default index (Session, 0).
+- **`ModeSwitch.click(index)` added as the public test/automation seam** rather than exposing
+  `_buttons` directly or switching every call site to `QTest.mouseClick` — it documents the
+  distinction from `set_mode` (real click path, does emit) directly in its docstring, which matters
+  more once Phase 6 drives this widget from more places.
+- **Observed a one-off, non-reproducible `libshiboken: Internal C++ object (FigureCanvasQTAgg)
+  already deleted` message on one of ~13 full-suite runs** (both before and after this fix round);
+  it did not fail any test (157 passed in that same run) and did not reproduce across 8 subsequent
+  runs. Consistent with a pre-existing PySide6/matplotlib GC-timing race during interpreter
+  shutdown, not something introduced by this round's changes — noting it rather than chasing a
+  non-reproducing flake.
+
+### Issues / Blockers
+- None blocking. `ruff check .` clean; `ruff format --check` clean on every touched Python file.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 6 (Session Cockpit) — in addition to the plan's own task list, Phase 6 now also owns: (a)
+  restoring `SELECT_REFERENCE`/`SELECT_REGION`/`ERASE` reachability via the calibration sheet /
+  inspect drawer (I2 above), and (b) reassessing the Analyze menu's place once Library mode and the
+  Session auto-pipeline both exist (C1 above).
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 5: complete, review findings
+  addressed (1 Critical, 2 Important, 5 Minor — 2 Minors explicitly deferred to the whole-branch
+  review per reviewer instruction). Gate green: `pytest tests/qt/ -v` → 50 passed; full suite → 157
+  passed (153 prior + 4 new: 2 Analyze-menu tests, 2 ModeSwitch tests); golden snapshot intact; ruff
+  check + format clean.

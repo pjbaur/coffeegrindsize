@@ -17,11 +17,11 @@ from groundscope.data.db import session_scope
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.theme import apply as apply_theme
 from groundscope.qt.widgets.metric_card import MetricCard
-from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION
+from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
 
 
-def test_main_window_constructs(qtbot):
-    window = MainWindow()
+def test_main_window_constructs(qtbot, session_factory):
+    window = MainWindow(session_factory=session_factory)
     qtbot.addWidget(window)
     assert window.windowTitle() == "Groundscope"
 
@@ -53,11 +53,30 @@ def test_mode_switch_toggles_stacked_index(qtbot, session_factory):
 
     assert window.stack.currentIndex() == LIBRARY  # empty DB: launch rule lands in Library
 
-    window.mode_switch._buttons[SESSION].click()
+    window.mode_switch.click(SESSION)
     assert window.stack.currentIndex() == SESSION
 
-    window.mode_switch._buttons[LIBRARY].click()
+    window.mode_switch.click(LIBRARY)
     assert window.stack.currentIndex() == LIBRARY
+
+
+def test_mode_switch_set_mode_does_not_reemit_mode_changed(qtbot):
+    switch = ModeSwitch()
+    qtbot.addWidget(switch)
+
+    with qtbot.assertNotEmitted(switch.mode_changed):
+        switch.set_mode(LIBRARY)
+    assert switch.current_index == LIBRARY
+
+
+def test_mode_switch_reclicking_active_segment_does_not_reemit(qtbot):
+    switch = ModeSwitch()
+    qtbot.addWidget(switch)
+    with qtbot.waitSignal(switch.mode_changed):
+        switch.click(LIBRARY)  # real click: changes mode, emits once
+
+    with qtbot.assertNotEmitted(switch.mode_changed):
+        switch.click(LIBRARY)  # re-click of the already-active segment
 
 
 def test_cmd_1_and_cmd_2_switch_modes(qtbot, session_factory):

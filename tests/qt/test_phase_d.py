@@ -14,6 +14,7 @@ pytest.importorskip("pytestqt")
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
+from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION
 from groundscope.qt.widgets.stepper import StepperBar
 
 
@@ -60,16 +61,51 @@ def test_stepper_reflects_state_progress(qtbot):
     assert stepper.active_index == 2
 
 
-def test_main_window_load_image_updates_viewer(qtbot, tmp_path):
+def test_main_window_load_image_updates_viewer(qtbot, tmp_path, session_factory):
     image_path = tmp_path / "sample.png"
     Image.new("RGB", (24, 18), (255, 255, 255)).save(image_path)
-    window = MainWindow()
+    window = MainWindow(session_factory=session_factory)
     qtbot.addWidget(window)
 
     with qtbot.waitSignal(window.controller.state_changed):
         window._load_image_path(str(image_path))
 
     assert window.library_view.image_viewer.has_image
+
+
+def test_analyze_menu_actions_run_threshold_and_detect(qtbot, tmp_path, session_factory):
+    """Threshold/Detect moved from the removed toolbar into the Analyze menu (spec §1)."""
+    image_path = tmp_path / "sample.png"
+    Image.new("RGB", (24, 18), (255, 255, 255)).save(image_path)
+    window = MainWindow(session_factory=session_factory)
+    qtbot.addWidget(window)
+
+    with qtbot.waitSignal(window.controller.state_changed):
+        window._load_image_path(str(image_path))
+    assert window.threshold_action.isEnabled()  # Library mode is active by default (empty DB)
+
+    with qtbot.waitSignal(window.controller.state_changed):
+        window.threshold_action.trigger()
+    assert window.controller.state.img_threshold is not None
+
+    assert window.detect_action.isEnabled()
+    with qtbot.waitSignal(window.controller.state_changed):
+        window.detect_action.trigger()
+    assert window.controller.state.nclusters is not None
+
+
+def test_analyze_actions_disabled_outside_library_mode(qtbot, session_factory):
+    window = MainWindow(session_factory=session_factory)
+    qtbot.addWidget(window)
+    assert window.threshold_action.isEnabled()  # launch rule: empty DB -> Library
+
+    window._set_mode(SESSION)
+    assert not window.threshold_action.isEnabled()
+    assert not window.detect_action.isEnabled()
+
+    window._set_mode(LIBRARY)
+    assert window.threshold_action.isEnabled()
+    assert window.detect_action.isEnabled()
 
 
 def test_first_image_path_from_mime(tmp_path):

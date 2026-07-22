@@ -107,12 +107,12 @@ QPushButton[modeSwitchButton="true"] {
     color: #6F665D;
 }
 
-QPushButton[modeSwitchButton="true"]:first-of-type {
+QPushButton[modeSwitchButton="true"][segment="first"] {
     border-top-left-radius: 8px;
     border-bottom-left-radius: 8px;
 }
 
-QPushButton[modeSwitchButton="true"]:last-of-type {
+QPushButton[modeSwitchButton="true"][segment="last"] {
     border-top-right-radius: 8px;
     border-bottom-right-radius: 8px;
 }

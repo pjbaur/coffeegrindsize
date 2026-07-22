@@ -67,6 +67,10 @@ class MainWindow(QMainWindow):
         self._refresh_sidebar()
         self.controller.emit_state_changed()
         self._apply_launch_rule()
+        # currentChanged only fires on an actual index change, so the launch rule
+        # landing on the stack's already-default index (Session, 0) would
+        # otherwise leave Threshold/Detect at their QAction default of enabled.
+        self._update_analyze_actions_enabled()
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -94,6 +98,19 @@ class MainWindow(QMainWindow):
         quit_action.triggered.connect(QApplication.instance().quit)
         file_menu.addAction(quit_action)
 
+        # Bridge: the old toolbar's Threshold/Detect actions land here so Library
+        # mode's manual pipeline stays reachable (spec §1's "must remain
+        # reachable" constraint). Session mode gets its own automatic pipeline in
+        # Phase 6 and does not need these; see _update_analyze_actions_enabled.
+        analyze_menu = self.menuBar().addMenu("&Analyze")
+        self.threshold_action = QAction("Apply &Threshold", self)
+        self.threshold_action.triggered.connect(self.controller.apply_threshold)
+        analyze_menu.addAction(self.threshold_action)
+
+        self.detect_action = QAction("&Detect Particles", self)
+        self.detect_action.triggered.connect(self.controller.detect_particles)
+        analyze_menu.addAction(self.detect_action)
+
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About Groundscope", self)
         about_action.triggered.connect(self._show_about)
@@ -117,6 +134,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
 
         self.mode_switch.mode_changed.connect(self.stack.setCurrentIndex)
+        self.stack.currentChanged.connect(self._update_analyze_actions_enabled)
 
         self.setCentralWidget(central)
 
@@ -177,6 +195,12 @@ class MainWindow(QMainWindow):
     def _set_mode(self, index: int) -> None:
         self.mode_switch.set_mode(index)
         self.stack.setCurrentIndex(index)
+
+    def _update_analyze_actions_enabled(self) -> None:
+        """Gate Threshold/Detect to Library mode (Session drives its own pipeline)."""
+        library_active = self.stack.currentIndex() == LIBRARY
+        self.threshold_action.setEnabled(library_active)
+        self.detect_action.setEnabled(library_active)
 
     def dragEnterEvent(self, event) -> None:  # noqa: ANN001
         if first_image_path_from_mime(event.mimeData()) is not None:

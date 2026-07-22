@@ -290,3 +290,55 @@
 ### Follow-up Required
 - Phase 7 restructures `LibraryView` into the tree+detail browser (spec §3); `test_sidebar.py` will
   need another pass then per the plan's own Phase 7 task list.
+
+---
+
+[2026-07-22 12:27] - Test Change: bare `MainWindow()` construction isolated to an in-memory DB
+
+### Original Behavior
+- `tests/qt/test_smoke.py::test_main_window_constructs` and
+  `tests/qt/test_phase_d.py::test_main_window_load_image_updates_viewer` constructed `MainWindow()`
+  with no `session_factory`, so `MainWindow.__init__`'s launch rule (`_apply_launch_rule`) ran
+  against the developer's real on-disk DB (`default_qt_session_factory()`'s SQLite file under
+  `app_data_dir()`), same as `_refresh_sidebar` already did pre-Phase-5.
+- Neither test was failing; this was a review finding (Important #1), not a bug report.
+
+### Change Made
+- Both tests now take the `session_factory` fixture (already defined at `tests/conftest.py:70`,
+  in-memory SQLite + schema) and pass it through: `MainWindow(session_factory=session_factory)`.
+- File paths: `tests/qt/test_smoke.py`, `tests/qt/test_phase_d.py`.
+
+### Justification
+- Phase 5's launch rule (`main_window.py::_apply_launch_rule`) added a *new* read against
+  `session_controller.session_factory` on every `MainWindow` construction, and — unlike the
+  pre-existing `_refresh_sidebar` read — a non-empty result now has a side effect:
+  `resume_session` calls `enable_watch()` on the session's persisted `watch_folder`
+  (`session_controller.py:240-244`), which starts a real `QFileSystemWatcher` and can auto-submit
+  shots. That combination (real DB + a construction path that can start background I/O) is new risk
+  introduced by this phase's own launch-rule feature, not a preexisting one being tolerated — the
+  requirement here is "isolate the test from the developer's environment", the same reasoning every
+  other `MainWindow(...)` call in the Qt suite (`test_sidebar.py`, everything else in
+  `test_smoke.py`/`test_phase_d.py`) already follows.
+- Answer to the required question: this is fixing the test's isolation, not hiding a bug — no
+  assertion changed, and the reviewer confirmed the risk is currently latent (New Session is a
+  no-op this phase, so no code path creates a session for the bare-constructed window to find) but
+  becomes live once Phase 6 makes session creation real.
+
+### Risk Assessment
+- Could this hide a real bug? No — no assertion was touched; both tests check exactly what they
+  checked before.
+- What this closes: environment-dependent (and, post-Phase-6, potentially side-effecting)
+  non-determinism in two tests that had no reason to touch the real filesystem/DB in the first
+  place.
+
+### Linked Code Changes
+- None. `MainWindow.__init__`/`_apply_launch_rule` (`groundscope/qt/main_window.py`) are unchanged
+  by this entry — this is a test-only isolation fix. (This phase's other review-fix code changes —
+  the Analyze menu, `ModeSwitch` QSS/behavior fixes — are separate and covered in
+  `.claude/work-log.md` [2026-07-22 12:27].)
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None. Every `MainWindow(...)` construction in `tests/qt/` now passes an injected `session_factory`.

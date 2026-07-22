@@ -1670,3 +1670,61 @@ save path. Builds on Phase 1's `sessions` table / additive `runs` columns / `ens
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 2 (PSD snapshot + save path):
   complete.
+
+[2026-07-22 00:00] - Phase 3: Worker Thread + SessionController
+
+### Context
+Session Cockpit redesign Phase 3 (concurrency-critical): move detection off the UI thread and
+add the session orchestrator. Plan step 3.1–3.3 in
+`docs/superpowers/plans/2026-07-22-session-cockpit.md`.
+
+### Actions Taken
+- Added `groundscope/qt/session_controller.py`:
+  - `_WorkerSignals(QObject)` (`finished(object)`, `failed(str)`) + `AnalysisWorker(QRunnable)`
+    that runs the pipeline on a fresh `AnalysisController` per shot — no DB / factory / widget
+    access on the worker thread; emits only the completed `AnalysisState`.
+  - `SessionController(QObject)`: owns active session + serial shot queue over a single-thread
+    `QThreadPool` (`setMaxThreadCount(1)`). Signals `session_changed`, `shot_started`,
+    `shot_finished`, `shot_failed`, `shot_queued`, `needs_calibration`. API: `start_session`,
+    `resume_session`, `end_session`, `recalibrate`, `set_grind_setting`, `submit_shot`,
+    `exclude_run`, `reanalyze_run`. All DB writes happen in the main-thread `finished`/`failed`
+    slots.
+- Added `tests/qt/test_session_controller.py` (9 tests): happy path (psd_json + d50 persisted),
+  failure-does-not-block-queue, no-particles failure, queueing/`shot_queued`, calibration gating,
+  submit-without-session raise, exclude_run, reanalyze_run, resume restores calibration.
+- Wrote `scratchpad/thread_probe.py` to empirically confirm PySide6 delivers lambda-connected
+  worker signals on the MAIN thread (all three connection forms ran on `Qt mainThread`).
+
+### Decisions
+- Worker emits only `state` (not psd_json); `save_current_run` recomputes psd on the main thread
+  (single source of truth) — accepted deviation from plan pseudocode, per brief.
+- Slots are wired via lambdas closing over `path`/`grind_setting`, captured at `_start_next`.
+  Verified safe because `_WorkerSignals` is created on the main thread → auto/queued delivery.
+- `worker.setAutoDelete(False)` + hold `_active_worker` until the terminal slot, so the signals
+  object is never GC'd mid-flight.
+- If `_active` is cleared (end_session) before a shot completes, treat as `shot_failed` and still
+  drain — never wedge the queue.
+
+### Issues / Blockers
+- None. See concerns in `scratchpad/task-3-report.md` (params-object sharing, in-memory SQLite
+  SingletonThreadPool relies on all DB access staying on the main thread — which it does).
+
+### Verification
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_session_controller.py -v`
+  → 9 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → 132 passed (123 baseline + 9 new).
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/test_snapshot.py -q` → golden
+  snapshot passed (core untouched).
+- `uv run --extra dev ruff check .` clean; format-clean on the two new files.
+- No existing test modified — `.claude/test-change-log.md` unchanged.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase 4 (watch-folder auto-import) extends `session_controller.py` (`_processed` dedup set is
+  already initialized).
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 3 (3.1 worker, 3.2 SessionController,
+  3.3 tests): complete.

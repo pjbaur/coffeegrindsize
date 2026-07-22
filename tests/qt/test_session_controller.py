@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,7 +16,7 @@ pytest.importorskip("pytestqt")
 from PySide6.QtCore import QThread, QThreadPool
 from PySide6.QtWidgets import QApplication
 
-from groundscope.data import repository
+from groundscope.data import repository, storage
 from groundscope.data.db import session_scope
 from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.run_lifecycle import load_run
@@ -104,6 +105,35 @@ def test_happy_path_persists_run_with_psd(qtbot, controller, burr_set_id, good_i
     assert reloaded.psd_json is not None
     assert reloaded.d50_um is not None
     assert reloaded.d50_um == saved.d50_um
+
+
+def test_saved_shot_copies_its_image_and_thumbnail_into_app_storage(
+    qtbot, controller, burr_set_id, good_image, session_factory
+):
+    """The shot pipeline is now the only way a run row is created (7b-2.4 retired Save Report).
+
+    These assertions were carried over from the deleted
+    ``tests/qt/test_sidebar.py::test_save_report_creates_run_and_assets``, which pinned them on
+    the manual Library path: a saved run must own *copies* under the app's storage dirs (the
+    source image the user dropped can be moved or deleted afterwards) and must carry the
+    derived metric columns the library reads.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    with qtbot.waitSignal(controller.shot_finished, timeout=10000) as blocker:
+        controller.submit_shot(good_image)
+
+    saved = blocker.args[0]
+    assert Path(saved.image_path).exists()
+    assert Path(saved.thumbnail_path).exists()
+    assert Path(saved.image_path) != Path(good_image)  # a copy, not the caller's file
+    assert Path(saved.image_path).parent == storage.images_dir()
+    assert Path(saved.thumbnail_path).parent == storage.thumbnails_dir()
+    assert saved.n_particles == 2
+    assert saved.d50_um is not None
+    assert saved.quality_score is not None
+    assert saved.distribution_tag is not None
 
 
 def test_failure_does_not_block_queue(qtbot, controller, burr_set_id, garbage_image, good_image):

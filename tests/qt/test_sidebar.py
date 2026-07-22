@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QPushButton, QToolButton
+from PySide6.QtWidgets import QInputDialog, QLabel, QPushButton, QToolButton
 from sqlalchemy.orm import Session, sessionmaker
 
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 
-from groundscope.data import repository, storage
+from groundscope.data import repository
 from groundscope.data.db import create_in_memory_engine, get_session_factory, init_schema, session_scope
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.mode_switch import SESSION
@@ -75,17 +73,6 @@ def _model_texts(model) -> list[str]:  # noqa: ANN001
     return texts
 
 
-def _populate_state_for_save(window: MainWindow) -> None:
-    state = window.controller.state
-    state.nclusters = 4
-    state.params.pixel_scale = 10.0
-    state.clusters_long_axis = np.array([1.0, 2.0, 4.0, 8.0])
-    state.clusters_short_axis = np.array([0.8, 1.5, 3.0, 6.0])
-    state.clusters_surface = np.array([8.0, 14.0, 28.0, 56.0])
-    state.clusters_volume = np.array([2.0, 4.0, 8.0, 16.0])
-    state.clusters_roundness = np.array([0.7, 0.8, 0.85, 0.9])
-
-
 def test_sidebar_tree_populates_from_repository(qtbot, session_factory):
     _seed_collection(session_factory)
 
@@ -113,63 +100,21 @@ def test_sidebar_emits_run_open_requested(qtbot):
     assert blocker.args == [42]
 
 
-def test_main_window_open_run_loads_image(qtbot, tmp_path, session_factory):
+def test_main_window_open_run_shows_the_run_detail_pane(qtbot, tmp_path, session_factory):
+    """7b-2: "Open Run" swaps the detail side to the Run pane instead of loading the image into
+    a Library analysis workspace (which no longer exists — see test_phase_d)."""
     image_path = tmp_path / "stored.png"
     Image.new("RGB", (26, 18), (255, 255, 255)).save(image_path)
     _grinder_id, _burr_set_id, run_id = _seed_collection(session_factory, str(image_path))
     window = MainWindow(session_factory=session_factory)
     qtbot.addWidget(window)
 
-    with qtbot.waitSignal(window.controller.state_changed):
-        window._open_run(run_id)
+    window.library_view.sidebar.run_open_requested.emit(run_id)
 
-    assert window.library_view.image_viewer.has_image
-    assert window.controller.state.img_source.size == (26, 18)
-    assert window.controller.selected_run_id == run_id
-    assert window.library_view.diameter_card.value_label.text() == "500 μm"
-
-
-def test_save_report_creates_run_and_assets(qtbot, tmp_path, monkeypatch, session_factory):
-    monkeypatch.setenv(storage.ENV_OVERRIDE, str(tmp_path / "data"))
-    image_path = tmp_path / "input.png"
-    Image.new("RGB", (32, 24), (250, 250, 250)).save(image_path)
-    _grinder_id, burr_set_id, _run_id = _seed_collection(session_factory)
-    window = MainWindow(session_factory=session_factory)
-    qtbot.addWidget(window)
-    window._load_image_path(str(image_path))
-    _populate_state_for_save(window)
-
-    class AcceptedRunDialog:
-        def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
-            pass
-
-        def exec(self) -> QDialog.DialogCode:
-            return QDialog.DialogCode.Accepted
-
-        def values(self):  # noqa: ANN201
-            return SimpleNamespace(
-                burr_set_id=burr_set_id,
-                captured_at=None,
-                grind_setting="espresso",
-                dose_g=18.0,
-                notes="saved from test",
-                favorite=True,
-            )
-
-    monkeypatch.setattr("groundscope.qt.main_window.NewRunDialog", AcceptedRunDialog)
-    window._save_report(burr_set_id)
-
-    with session_scope(session_factory) as session:
-        runs = repository.list_runs_for_burr_set(session, burr_set_id)
-        saved = next(run for run in runs if run.grind_setting == "espresso")
-        assert Path(saved.image_path).exists()
-        assert Path(saved.thumbnail_path).exists()
-        assert Path(saved.image_path).parent == storage.images_dir()
-        assert Path(saved.thumbnail_path).parent == storage.thumbnails_dir()
-        assert saved.n_particles == 4
-        assert saved.d50_um is not None
-        assert saved.quality_score is not None
-        assert saved.distribution_tag is not None
+    library = window.library_view
+    assert library.detail_stack.currentWidget() is library.run_pane
+    assert library.run_pane.run_id == run_id
+    assert library.run_pane.d50_label.text() == "500 µm"
 
 
 def test_new_run_dialog_payload(qtbot):

@@ -41,14 +41,11 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict, deque
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from PIL import Image
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -65,9 +62,10 @@ from PySide6.QtWidgets import (
 
 from groundscope.data import repository
 from groundscope.data.db import session_scope
-from groundscope.qt.constants import QUEUED_SHOT_DISCARDED_MARKER
+from groundscope.qt.constants import NO_OVERLAY_HINT, QUEUED_SHOT_DISCARDED_MARKER
 from groundscope.qt.controller import first_image_path_from_mime
 from groundscope.qt.dialogs.calibration_sheet import CalibrationSheet
+from groundscope.qt.feedback import busy_cursor
 from groundscope.qt.run_lifecycle import LoadedRun, load_run, loaded_run_from_model
 from groundscope.qt.session_controller import SessionController
 from groundscope.qt.widgets.inspect_drawer import InspectDrawer
@@ -87,7 +85,6 @@ _DRAWER_HEIGHT_FRACTION = 0.8
 #: its per-cluster arrays, which is why it is small and strictly most-recent-wins.
 _OVERLAY_CACHE_LIMIT = 3
 
-_NO_OVERLAY_HINT = "Detection detail isn't stored with a run — Re-analyze to recompute it."
 _DROP_HINT = "Drop image anywhere"
 
 
@@ -390,11 +387,16 @@ class SessionView(QWidget):
     # ------------------------------------------------------------------
     def _on_session_changed(self, session: Any) -> None:
         session_id = getattr(session, "id", None)
-        if session_id != self._session_id:
-            # A genuine session switch. ``recalibrate`` re-emits this signal for the *same*
-            # session, and treating that as a switch would throw away the overlay cache and
-            # silently disable the drawer's tools mid-inspection. (Run edits no longer come
-            # through here at all — they arrive on ``run_changed``.)
+        # Everything destructive below hangs off session *identity*, not off the signal. The
+        # signal alone does not mean "a different session": ``recalibrate`` re-emits it for the
+        # same one, and there is no way to stop a future same-session emitter appearing. Deciding
+        # from the id makes that structurally harmless — a same-session emit can never clear the
+        # overlay cache (disabling the drawer's tools mid-inspection) nor rebuild the rail
+        # (destroying the path-keyed chips of shots still queued or in flight, which no rebuild
+        # can restore because their run rows do not exist yet). Run edits do not arrive here at
+        # all; they come through ``run_changed``.
+        switched = session_id != self._session_id
+        if switched:
             self._overlay_states.clear()
             self._prompt_queue.clear()
             self._last_image_path = None
@@ -407,7 +409,7 @@ class SessionView(QWidget):
         if session is None:
             self.grind_prompt.hide()
             self.drawer.close()
-        self.refresh(rebuild_rail=True)  # the only destructive rebuild — see refresh()
+        self.refresh(rebuild_rail=switched)  # the only destructive rebuild — see refresh()
 
     def _on_run_changed(self, run_id: int) -> None:
         """One stored run's row changed: repaint the charts and just that run's chip.
@@ -589,7 +591,7 @@ class SessionView(QWidget):
         # params_json is passed through untouched: None means "session params apply" (spec §4),
         # which is a different statement from an explicit dict, so it must not be normalized.
         try:
-            with _busy_cursor():
+            with busy_cursor():
                 self.controller.reanalyze_run(run_id, params_json)
         except (ValueError, RuntimeError) as exc:
             self.status_message.emit(str(exc))
@@ -633,7 +635,7 @@ class SessionView(QWidget):
             self.drawer.set_detection_tools_enabled(True)
         else:
             self.drawer.viewer.set_cluster_overlays(None)
-            self.drawer.set_detection_tools_enabled(False, hint=_NO_OVERLAY_HINT)
+            self.drawer.set_detection_tools_enabled(False, hint=NO_OVERLAY_HINT)
 
     def _on_exclude_toggled(self, run_id: int, excluded: bool) -> None:
         # Both directions go through the controller, which persists and emits run_changed —
@@ -657,7 +659,7 @@ class SessionView(QWidget):
         run_id = self.drawer.current_run_id
         state = self._overlay_states.get(run_id) if run_id is not None else None
         if state is None:
-            self.status_message.emit(_NO_OVERLAY_HINT)
+            self.status_message.emit(NO_OVERLAY_HINT)
             return None
         return run_id, state
 
@@ -671,7 +673,7 @@ class SessionView(QWidget):
         # The cursor is this layer's job — the controller runs the detection, the view says the
         # app is busy.
         try:
-            with _busy_cursor():
+            with busy_cursor():
                 self.controller.redetect_in_region(state, points)
         except (ValueError, RuntimeError) as exc:  # ControllerError is a RuntimeError
             # Same contract as _on_reanalyze_requested, which wraps the equivalent call: a
@@ -745,16 +747,6 @@ class SessionView(QWidget):
             log.warning("Could not read image %s", path, exc_info=True)
             return None
         return image
-
-
-@contextmanager
-def _busy_cursor() -> Iterator[None]:
-    """Show the wait cursor for a synchronous, user-initiated detection run."""
-    QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-    try:
-        yield
-    finally:
-        QGuiApplication.restoreOverrideCursor()
 
 
 __all__ = ["GrindSettingPrompt", "SessionView"]

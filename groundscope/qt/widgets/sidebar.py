@@ -59,7 +59,11 @@ class Sidebar(QFrame):
     run_open_requested = Signal(int)
     new_grinder_requested = Signal()
     new_burr_set_requested = Signal(int)
-    new_run_requested = Signal(int)
+    # Was ``new_run_requested`` through 7b-1, opening the "New Run" dialog over the Library
+    # workspace's manually-analyzed image. 7b-2 retired that workspace (spec §1/§2: shots are
+    # captured and saved by the cockpit), so the burr-set node's "record something new here"
+    # action is now starting a session on it — the only way a run gets created.
+    new_session_requested = Signal(int)
     resume_session_requested = Signal(int)
     rename_requested = Signal(str, int)
     delete_requested = Signal(str, int)
@@ -232,7 +236,10 @@ class Sidebar(QFrame):
                 lambda _checked=False, node_id=node.id: self.delete_requested.emit(NODE_GRINDER, node_id),
             )
         elif node.kind == NODE_BURR_SET and node.id is not None:
-            menu.addAction("New Run", lambda _checked=False, node_id=node.id: self.new_run_requested.emit(node_id))
+            menu.addAction(
+                "New Session",
+                lambda _checked=False, node_id=node.id: self.new_session_requested.emit(node_id),
+            )
             menu.addAction(
                 "Rename Burr Set",
                 lambda _checked=False, node_id=node.id: self.rename_requested.emit(NODE_BURR_SET, node_id),
@@ -256,6 +263,11 @@ class Sidebar(QFrame):
             menu.addAction(
                 "Rename Session",
                 lambda _checked=False, node_id=node.id: self.rename_requested.emit(NODE_SESSION, node_id),
+            )
+            menu.addSeparator()
+            menu.addAction(
+                "Delete Session",
+                lambda _checked=False, node_id=node.id: self.delete_requested.emit(NODE_SESSION, node_id),
             )
         elif node.kind == NODE_RUN and node.id is not None:
             menu.addAction("Open Run", lambda _checked=False, node_id=node.id: self.run_open_requested.emit(node_id))

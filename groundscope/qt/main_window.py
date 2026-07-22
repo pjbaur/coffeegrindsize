@@ -1,7 +1,19 @@
-"""Groundscope main window: the two-mode Session/Library shell (spec §1)."""
+"""Groundscope main window: the two-mode Session/Library shell (spec §1).
+
+**One controller.** Through Phase 7b-1 this window also owned a ``QtAnalysisController`` driving
+a manual load → threshold → detect → Save Report pipeline in Library mode, reached from an
+"Analyze" menu Phase 5 added as a temporary bridge while Session mode was a stub. Phase 7b-2
+retires that bridge: capture and analysis belong to the cockpit (spec §2), review and re-analysis
+of a *stored* run belong to Library's inspect drawer, and the window keeps a single
+``SessionController``. See ``library_view.py`` for the Library side of that move.
+
+Deletes and renames live here rather than in ``LibraryView`` because they invalidate the
+collection tree this window rebuilds: one owner for "the collection changed, redraw it".
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
@@ -20,17 +32,15 @@ from PySide6.QtWidgets import (
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from groundscope.core.metrics import DistributionMetrics, compute_distribution_metrics
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import BurrSet, Grinder, Session
-from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
-from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog, NewRunDialog
+from groundscope.qt.controller import first_image_path_from_mime
+from groundscope.qt.dialogs import NewBurrSetDialog, NewGrinderDialog
 from groundscope.qt.dialogs.new_session import NewSessionDialog
 from groundscope.qt.library_view import LibraryView
 from groundscope.qt.session_controller import SessionController
 from groundscope.qt.session_view import SessionView
-from groundscope.qt.widgets.image_viewer import ViewerMode
 from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
 from groundscope.qt.widgets.sidebar import NODE_BURR_SET, NODE_GRINDER, NODE_RUN, NODE_SESSION
 
@@ -45,26 +55,35 @@ _RENAME_SPEC: dict[str, tuple[Any, Any, str, str]] = {
     NODE_SESSION: (repository.get_session, repository.update_session, "bean", "Bean"),
 }
 
+# Which repository call actually removes each node kind. Every one of them cascades downward
+# through the ORM relationships defined in ``data/models.py`` (Phase 1) — this table adds no
+# cascade behaviour, it just names the entry point that triggers it.
+_DELETERS: dict[str, Any] = {
+    NODE_GRINDER: repository.delete_grinder,
+    NODE_BURR_SET: repository.delete_burr_set,
+    NODE_SESSION: repository.delete_session,
+    NODE_RUN: repository.delete_run,
+}
+
+
+@dataclass(frozen=True)
+class _DeletionPlan:
+    """What a confirmed delete will remove, and whether it has to end the live session first."""
+
+    prompt: str
+    ends_active_session: bool
+
 
 class MainWindow(QMainWindow):
     def __init__(
         self,
-        controller: QtAnalysisController | None = None,
         session_controller: SessionController | None = None,
         parent=None,
         *,
         session_factory=None,
         data_dir=None,
-        **controller_options,
     ) -> None:
         super().__init__(parent)
-        self.controller = (
-            controller
-            if controller is not None
-            else QtAnalysisController(
-                parent=self, session_factory=session_factory, data_dir=data_dir, **controller_options
-            )
-        )
         self.session_controller = (
             session_controller
             if session_controller is not None
@@ -78,14 +97,14 @@ class MainWindow(QMainWindow):
         self._build_central()
         self._build_statusbar()
         self._build_shortcuts()
-        self._connect_controller()
+        self._connect_views()
         self._refresh_sidebar()
-        self.controller.emit_state_changed()
         self._apply_launch_rule()
-        # currentChanged only fires on an actual index change, so the launch rule
-        # landing on the stack's already-default index (Session, 0) would
-        # otherwise leave Threshold/Detect at their QAction default of enabled.
-        self._update_analyze_actions_enabled()
+
+    @property
+    def session_factory(self):  # noqa: ANN201 - sessionmaker, resolved lazily by the controller
+        """The one database handle the window's collection queries go through."""
+        return self.session_controller.session_factory
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -98,10 +117,6 @@ class MainWindow(QMainWindow):
         import_shot_action.triggered.connect(self._import_shot)
         file_menu.addAction(import_shot_action)
 
-        save_report_action = QAction("&Save Report...", self)
-        save_report_action.triggered.connect(self._save_report)
-        file_menu.addAction(save_report_action)
-
         export_action = QAction("&Export...", self)
         export_action.triggered.connect(self._export)
         file_menu.addAction(export_action)
@@ -112,19 +127,6 @@ class MainWindow(QMainWindow):
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.triggered.connect(QApplication.instance().quit)
         file_menu.addAction(quit_action)
-
-        # Bridge: the old toolbar's Threshold/Detect actions land here so Library
-        # mode's manual pipeline stays reachable (spec §1's "must remain
-        # reachable" constraint). Session mode gets its own automatic pipeline in
-        # Phase 6 and does not need these; see _update_analyze_actions_enabled.
-        analyze_menu = self.menuBar().addMenu("&Analyze")
-        self.threshold_action = QAction("Apply &Threshold", self)
-        self.threshold_action.triggered.connect(self.controller.apply_threshold)
-        analyze_menu.addAction(self.threshold_action)
-
-        self.detect_action = QAction("&Detect Particles", self)
-        self.detect_action.triggered.connect(self.controller.detect_particles)
-        analyze_menu.addAction(self.detect_action)
 
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About Groundscope", self)
@@ -143,15 +145,14 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         # Injected, not constructed here: MainWindow owns the controller's lifetime (the launch
-        # rule and the File menu drive the same instance the cockpit is bound to).
+        # rule, the File menu, both mode views and the delete paths drive the same instance).
         self.session_view = SessionView(self.session_controller)
-        self.library_view = LibraryView()
+        self.library_view = LibraryView(self.session_controller)
         self.stack.addWidget(self.session_view)  # index 0 == SESSION
         self.stack.addWidget(self.library_view)  # index 1 == LIBRARY
         layout.addWidget(self.stack, 1)
 
         self.mode_switch.mode_changed.connect(self.stack.setCurrentIndex)
-        self.stack.currentChanged.connect(self._update_analyze_actions_enabled)
 
         self.setCentralWidget(central)
 
@@ -164,42 +165,27 @@ class MainWindow(QMainWindow):
         self._library_shortcut = QShortcut(QKeySequence("Ctrl+2"), self)
         self._library_shortcut.activated.connect(lambda: self._set_mode(LIBRARY))
 
-    def _connect_controller(self) -> None:
+    def _connect_views(self) -> None:
         library = self.library_view
         self.session_view.status_message.connect(self.statusBar().showMessage)
-        self.controller.state_changed.connect(library.image_viewer.update_from_state)
-        self.controller.state_changed.connect(self._update_metrics)
-        self.controller.state_changed.connect(library.histogram.update_from_state)
-        self.controller.statistics_changed.connect(self._update_metrics)
-        self.controller.statistics_changed.connect(library.histogram.update_from_state)
-        self.controller.status_changed.connect(self.statusBar().showMessage)
-        self.controller.error_occurred.connect(self._show_error)
-        library.histogram.status_requested.connect(self.statusBar().showMessage)
-        library.histogram.error_requested.connect(self._show_error)
+        library.status_message.connect(self.statusBar().showMessage)
+        library.start_session_requested.connect(self._new_session)
+        library.resume_session_requested.connect(self._resume_session)
         library.sidebar.new_grinder_requested.connect(self._new_grinder)
         library.sidebar.new_burr_set_requested.connect(self._new_burr_set)
-        library.sidebar.new_run_requested.connect(self._save_report)
+        library.sidebar.new_session_requested.connect(self._new_session_for_burr_set)
         library.sidebar.burr_set_selected.connect(self._select_burr_set)
-        library.sidebar.run_selected.connect(self._select_run_parent)
-        library.sidebar.run_open_requested.connect(self._open_run)
-        library.sidebar.all_samples_requested.connect(self._show_all_samples)
-        library.sidebar.favorites_requested.connect(self._show_favorites)
         library.sidebar.favorite_toggle_requested.connect(self._toggle_favorite)
         library.sidebar.delete_requested.connect(self._delete_collection_item)
         library.sidebar.rename_requested.connect(self._rename_requested)
         library.sidebar.resume_session_requested.connect(self._resume_session)
-        library.image_viewer.region_polygon_selected.connect(self.controller.set_region_polygon)
-        library.image_viewer.erase_requested.connect(self.controller.erase_in_circle)
-        library.image_viewer.reference_line_selected.connect(self._reference_line_selected)
-        self.controller.run_saved.connect(self._run_saved)
-        self.controller.run_loaded.connect(self._run_loaded)
 
     def _apply_launch_rule(self) -> None:
         """Resume an in-progress session on startup, else land in Library (spec §1).
 
         Cheap on an empty DB: one indexed lookup, no writes, no session created.
         """
-        with session_scope(self.session_controller.session_factory) as session:
+        with session_scope(self.session_factory) as session:
             active = repository.active_session_any(session)
             active_id = active.id if active is not None else None
         if active_id is None:
@@ -211,12 +197,6 @@ class MainWindow(QMainWindow):
     def _set_mode(self, index: int) -> None:
         self.mode_switch.set_mode(index)
         self.stack.setCurrentIndex(index)
-
-    def _update_analyze_actions_enabled(self) -> None:
-        """Gate Threshold/Detect to Library mode (Session drives its own pipeline)."""
-        library_active = self.stack.currentIndex() == LIBRARY
-        self.threshold_action.setEnabled(library_active)
-        self.detect_action.setEnabled(library_active)
 
     def dragEnterEvent(self, event) -> None:  # noqa: ANN001
         if first_image_path_from_mime(event.mimeData()) is not None:
@@ -233,19 +213,27 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def _route_image_path(self, path: str) -> None:
-        """Send an incoming image to the active mode's intake (drop target or Import Shot).
+        """Send an incoming image to the cockpit's intake, whichever mode it arrived in.
 
-        Library mode loads it straight into the analysis workspace, as before. Session mode
-        hands it to the cockpit's intake rather than straight to ``submit_shot``: the
-        grind-setting prompt and the uncalibrated-session gate both live there.
+        There is exactly one place a new image can go now (spec §2): the Session screen, which
+        prompts for the grind setting and gates on calibration. A drop made while reading the
+        Library therefore switches to Session mode rather than being handled in place — but only
+        when there *is* a session to receive it, so an image dropped with nothing running leaves
+        the user where they are and hears ``SessionView``'s "no active session" report instead of
+        being teleported to an empty cockpit.
         """
-        if self.stack.currentIndex() == LIBRARY:
-            self._load_image_path(path)
-            return
+        if self.session_controller.active_session is not None:
+            self._set_mode(SESSION)
         self.session_view.receive_image(path)
 
     def _new_session(self) -> None:
-        dialog = NewSessionDialog(self._list_grinders_with_burr_sets(), parent=self)
+        # Takes no arguments on purpose: it is a ``QAction.triggered`` slot, and that signal
+        # carries a ``checked`` bool that would land in any parameter offered here — silently, and
+        # as a perfectly valid ``int``. Callers that want a particular burr set preselected set
+        # ``_selected_burr_set_id`` first (see _new_session_for_burr_set).
+        dialog = NewSessionDialog(
+            self._list_grinders_with_burr_sets(), selected_burr_set_id=self._selected_burr_set_id, parent=self
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         values = dialog.values()
@@ -261,6 +249,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - a failed create must not leave a half-switched UI
             self._show_error(str(exc))
             return
+        self._refresh_collections()
         self._set_mode(SESSION)
         if values.watch_folder and not self.session_controller.is_watching:
             # The folder was asked for but nothing is watching it (not mounted yet, typo'd
@@ -268,6 +257,11 @@ class MainWindow(QMainWindow):
             # with "Session started" would report only the half that worked.
             return
         self.statusBar().showMessage("Session started")
+
+    def _new_session_for_burr_set(self, burr_set_id: int) -> None:
+        """The burr-set node's "New Session" action: same dialog, preselected on that burr set."""
+        self._selected_burr_set_id = int(burr_set_id)
+        self._new_session()
 
     def _import_shot(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(
@@ -282,9 +276,6 @@ class MainWindow(QMainWindow):
     def _export(self) -> None:
         self.statusBar().showMessage("Export is not available yet")
 
-    def _load_image_path(self, path: str) -> None:
-        self.controller.load_image(path)
-
     def _show_error(self, message: str) -> None:
         self.statusBar().showMessage(message)
 
@@ -295,20 +286,8 @@ class MainWindow(QMainWindow):
             "Groundscope\n\nCoffee grind particle-size analysis.\n\nOriginally by Jonathan Gagné, MIT 2018.",
         )
 
-    def _reference_line_selected(self, _start, _end) -> None:  # noqa: ANN001
-        self.library_view.image_viewer.set_mode(ViewerMode.IDLE)
-        self.statusBar().showMessage("Reference line selected")
-
-    def _update_metrics(self, state) -> None:  # noqa: ANN001
-        try:
-            metrics = compute_distribution_metrics(state)
-        except ValueError:
-            metrics = None
-        for card in self.library_view.metric_cards:
-            card.update_from_metrics(metrics)
-
     def _refresh_sidebar(self) -> None:
-        with session_scope(self.controller.session_factory) as session:
+        with session_scope(self.session_factory) as session:
             stmt = (
                 select(Grinder)
                 .options(
@@ -328,15 +307,19 @@ class MainWindow(QMainWindow):
                         sess.runs.sort(key=lambda run: run.captured_at, reverse=True)
             self.library_view.sidebar.set_collections(grinders)
 
-    def _show_all_samples(self) -> None:
-        with session_scope(self.controller.session_factory) as session:
-            self.library_view.sidebar.set_run_list("All Samples", repository.list_all_runs(session))
-        self.statusBar().showMessage("Showing all samples")
+    def _refresh_collections(self) -> None:
+        """Rebuild the tree, restore the selection it had, and re-render the detail pane.
 
-    def _show_favorites(self) -> None:
-        with session_scope(self.controller.session_factory) as session:
-            self.library_view.sidebar.set_run_list("Favorites", repository.list_favorites(session))
-        self.statusBar().showMessage("Showing favorites")
+        ``set_collections`` discards and rebuilds every item, so a caller that only rebuilt would
+        drop the user wherever the fresh model happened to land. Re-selecting by (kind, id) is
+        what makes a rename or a favourite toggle leave the view where it was.
+        """
+        previous = self.library_view.sidebar.selected_node()
+        self._refresh_sidebar()
+        if previous is not None and previous.id is not None:
+            self.library_view.sidebar.select_node(previous.kind, previous.id)
+        self.library_view.refresh()
+        self.library_view.refresh_session_state()
 
     def _new_grinder(self) -> None:
         dialog = NewGrinderDialog(self)
@@ -344,12 +327,12 @@ class MainWindow(QMainWindow):
             return
         values = dialog.values()
         try:
-            with session_scope(self.controller.session_factory) as session:
+            with session_scope(self.session_factory) as session:
                 repository.create_grinder(session, values.name, notes=values.notes)
         except Exception as exc:  # noqa: BLE001
             self._show_error(str(exc))
             return
-        self._refresh_sidebar()
+        self._refresh_collections()
         self.statusBar().showMessage("Grinder created")
 
     def _new_burr_set(self, grinder_id: int | None = None) -> None:
@@ -359,7 +342,7 @@ class MainWindow(QMainWindow):
             return
         values = dialog.values()
         try:
-            with session_scope(self.controller.session_factory) as session:
+            with session_scope(self.session_factory) as session:
                 burr_set = repository.create_burr_set(
                     session,
                     values.grinder_id,
@@ -372,70 +355,117 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             self._show_error(str(exc))
             return
-        self._refresh_sidebar()
+        self._refresh_collections()
         self.statusBar().showMessage("Burr set created")
-
-    def _save_report(self, burr_set_id: int | None = None) -> None:
-        selected_burr_set_id = burr_set_id or self._selected_burr_set_id
-        burr_sets = self._list_burr_sets()
-        dialog = NewRunDialog(
-            burr_sets,
-            selected_burr_set_id=selected_burr_set_id,
-            image_path=self.controller.current_image_path or "",
-            parent=self,
-        )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        values = dialog.values()
-        saved = self.controller.save_current_run(
-            values.burr_set_id,
-            captured_at=values.captured_at,
-            grind_setting=values.grind_setting,
-            dose_g=values.dose_g,
-            notes=values.notes,
-            favorite=values.favorite,
-        )
-        if saved is not None:
-            self._selected_burr_set_id = saved.burr_set_id
-
-    def _open_run(self, run_id: int) -> None:
-        self.controller.open_run(run_id)
 
     def _select_burr_set(self, burr_set_id: int) -> None:
         self._selected_burr_set_id = burr_set_id
 
-    def _select_run_parent(self, run_id: int) -> None:
-        with session_scope(self.controller.session_factory) as session:
-            run = repository.get_run(session, run_id)
-            if run is not None:
-                self._selected_burr_set_id = run.burr_set_id
-
     def _toggle_favorite(self, run_id: int) -> None:
         try:
-            with session_scope(self.controller.session_factory) as session:
+            with session_scope(self.session_factory) as session:
                 repository.toggle_favorite(session, run_id)
         except ValueError as exc:
             self._show_error(str(exc))
             return
-        self._refresh_sidebar()
+        self._refresh_collections()
         self.statusBar().showMessage("Favorite updated")
 
+    # ------------------------------------------------------------------
+    # Delete, with a confirmation that names what goes (spec §6)
+    # ------------------------------------------------------------------
     def _delete_collection_item(self, kind: str, item_id: int) -> None:
+        deleter = _DELETERS.get(kind)
+        if deleter is None:
+            return
+        plan = self._deletion_plan(kind, int(item_id))
+        if plan is None:
+            return  # already gone; nothing to confirm and nothing to delete
+        answer = QMessageBox.question(
+            self,
+            "Delete",
+            plan.prompt,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if plan.ends_active_session:
+            # End before deleting, never instead of: the controller holds the row, its queue and
+            # its watch folder. Deleting underneath it would leave the cockpit pointed at a
+            # session that no longer exists, still watching a folder for shots it cannot save.
+            self.session_controller.end_session()
         try:
-            with session_scope(self.controller.session_factory) as session:
-                if kind == NODE_GRINDER:
-                    repository.delete_grinder(session, item_id)
-                elif kind == NODE_BURR_SET:
-                    repository.delete_burr_set(session, item_id)
-                elif kind == NODE_RUN:
-                    repository.delete_run(session, item_id)
-                else:
-                    return
+            with session_scope(self.session_factory) as session:
+                deleter(session, int(item_id))
         except ValueError as exc:
             self._show_error(str(exc))
             return
+        # The deleted node cannot be re-selected, so drop to the neutral pane rather than
+        # leaving the detail side describing a row that is gone.
+        self.library_view.clear_selection()
         self._refresh_sidebar()
-        self.statusBar().showMessage("Collection item deleted")
+        self.library_view.refresh_session_state()
+        self.statusBar().showMessage("Deleted")
+
+    def _deletion_plan(self, kind: str, item_id: int) -> _DeletionPlan | None:
+        """Count what the cascade will take, in one read, or None if the row is already gone.
+
+        "Active" here means *the session this window's controller is holding*, not merely a row
+        with ``ended_at IS NULL``: ending is only needed for a session something is actually
+        running (its queue, its watcher, its ``_active`` reference), and a resumed session keeps
+        its ``ended_at`` — so the row alone answers neither direction of the question.
+        """
+        held = self.session_controller.active_session
+        active_id = None if held is None else int(held.id)
+        with session_scope(self.session_factory) as db:
+            if kind == NODE_RUN:
+                run = repository.get_run(db, item_id)
+                if run is None:
+                    return None
+                return _DeletionPlan("Delete this run? This cannot be undone.", False)
+
+            if kind == NODE_SESSION:
+                session = repository.get_session(db, item_id)
+                if session is None:
+                    return None
+                runs = len(repository.session_runs(db, item_id, include_excluded=True))
+                return _DeletionPlan(
+                    _prompt(f"Delete this session and its {_plural(runs, 'run')}?", active_id == item_id),
+                    active_id == item_id,
+                )
+
+            if kind == NODE_BURR_SET:
+                burr_set = repository.get_burr_set(db, item_id)
+                if burr_set is None:
+                    return None
+                sessions = repository.list_sessions(db, item_id)
+                runs = len(repository.list_runs_for_burr_set(db, item_id))
+                ends_active = active_id is not None and any(int(s.id) == active_id for s in sessions)
+                return _DeletionPlan(
+                    _prompt(
+                        f'Delete burr set "{burr_set.name}", its {_plural(len(sessions), "session")} '
+                        f"and {_plural(runs, 'run')}?",
+                        ends_active,
+                    ),
+                    ends_active,
+                )
+
+            grinder = repository.get_grinder(db, item_id)
+            if grinder is None:
+                return None
+            burr_sets = repository.list_burr_sets(db, item_id)
+            sessions = [s for burr_set in burr_sets for s in repository.list_sessions(db, burr_set.id)]
+            runs = sum(len(repository.list_runs_for_burr_set(db, burr_set.id)) for burr_set in burr_sets)
+            ends_active = active_id is not None and any(int(s.id) == active_id for s in sessions)
+            return _DeletionPlan(
+                _prompt(
+                    f'Delete grinder "{grinder.name}", its {_plural(len(burr_sets), "burr set")}, '
+                    f"{_plural(len(sessions), 'session')} and {_plural(runs, 'run')}?",
+                    ends_active,
+                ),
+                ends_active,
+            )
 
     def _rename_requested(self, kind: str, item_id: int) -> None:
         spec = _RENAME_SPEC.get(kind)
@@ -452,21 +482,18 @@ class MainWindow(QMainWindow):
         new_value = new_value.strip()
         if not new_value:
             return
-        previous_selection = self.library_view.sidebar.selected_node()
         try:
-            with session_scope(self.controller.session_factory) as session:
+            with session_scope(self.session_factory) as session:
                 updater(session, item_id, **{field: new_value})
         except ValueError as exc:
             self._show_error(str(exc))
             return
-        self._refresh_sidebar()
-        if previous_selection is not None and previous_selection.id is not None:
-            self.library_view.sidebar.select_node(previous_selection.kind, previous_selection.id)
+        self._refresh_collections()
         self.statusBar().showMessage("Renamed")
 
     def _current_rename_value(self, getter, field: str, item_id: int) -> str | None:  # noqa: ANN001
         """Fetch the field a rename dialog should prefill, via the ``_RENAME_SPEC`` getter."""
-        with session_scope(self.controller.session_factory) as session:
+        with session_scope(self.session_factory) as session:
             obj = getter(session, item_id)
             return None if obj is None else (getattr(obj, field) or "")
 
@@ -478,49 +505,25 @@ class MainWindow(QMainWindow):
             return
         self._set_mode(SESSION)
 
-    def _run_saved(self, _saved) -> None:  # noqa: ANN001
-        self._refresh_sidebar()
-
-    def _run_loaded(self, loaded) -> None:  # noqa: ANN001
-        self._selected_burr_set_id = loaded.burr_set_id
-        metrics = _metrics_from_loaded_run(loaded)
-        if metrics is not None:
-            for card in self.library_view.metric_cards:
-                card.update_from_metrics(metrics)
-
     def _list_grinders(self) -> list[Grinder]:
-        with session_scope(self.controller.session_factory) as session:
+        with session_scope(self.session_factory) as session:
             return repository.list_grinders(session)
 
     def _list_grinders_with_burr_sets(self) -> list[Grinder]:
         """Grinders with ``burr_sets`` eagerly loaded — the rows outlive the session scope, so a
         lazy load in ``NewSessionDialog`` would raise ``DetachedInstanceError``."""
-        with session_scope(self.controller.session_factory) as session:
+        with session_scope(self.session_factory) as session:
             stmt = select(Grinder).options(selectinload(Grinder.burr_sets)).order_by(Grinder.name)
             return list(session.scalars(stmt))
 
-    def _list_burr_sets(self) -> list[BurrSet]:
-        with session_scope(self.controller.session_factory) as session:
-            return list(session.scalars(select(BurrSet).order_by(BurrSet.created_at)))
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _metrics_from_loaded_run(loaded) -> DistributionMetrics | None:  # noqa: ANN001
-    if loaded.n_particles is None:
-        return None
-    return DistributionMetrics(
-        n_particles=int(loaded.n_particles),
-        d10_mm=_um_to_mm(loaded.d10_um),
-        d50_mm=_um_to_mm(loaded.d50_um),
-        d90_mm=_um_to_mm(loaded.d90_um),
-        span=_float_or_nan(loaded.span),
-        mean_diameter_mm=_float_or_nan(loaded.mean_diameter_mm),
-        mean_roundness=_float_or_nan(loaded.mean_roundness),
-    )
-
-
-def _um_to_mm(value: float | None) -> float:
-    return _float_or_nan(value) / 1000.0
-
-
-def _float_or_nan(value: float | None) -> float:
-    return float("nan") if value is None else float(value)
+def _prompt(question: str, ends_active_session: bool) -> str:
+    """The question, plus the two things a user needs to know before answering it."""
+    lines = [question, "", "This cannot be undone."]
+    if ends_active_session:
+        lines.append("The session running right now is included; deleting ends it first.")
+    return "\n".join(lines)

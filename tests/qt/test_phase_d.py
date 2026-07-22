@@ -14,7 +14,6 @@ pytest.importorskip("pytestqt")
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
-from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION
 from groundscope.qt.widgets.stepper import StepperBar
 
 
@@ -61,51 +60,24 @@ def test_stepper_reflects_state_progress(qtbot):
     assert stepper.active_index == 2
 
 
-def test_main_window_load_image_updates_viewer(qtbot, tmp_path, session_factory):
-    image_path = tmp_path / "sample.png"
-    Image.new("RGB", (24, 18), (255, 255, 255)).save(image_path)
+def test_phase_5_analyze_bridge_is_retired(qtbot, session_factory):
+    """7b-2.4: the Analyze menu and the Library-side manual pipeline are gone (spec §1).
+
+    Phase 5 added Analyze ▸ Threshold/Detect plus ``_load_image_path`` as a temporary bridge,
+    because removing the toolbar had left no way to analyze anything while Session mode was a
+    stub. Both halves of that bridge now have real successors — a new image is captured and
+    analyzed by the cockpit, and a *stored* run is re-analyzed from Library's inspect drawer —
+    so this pins their removal (and the removal of the workspace widgets they drove) rather
+    than leaving the dead limb reachable. Spec §1's menu bar is File + Help only.
+    """
     window = MainWindow(session_factory=session_factory)
     qtbot.addWidget(window)
 
-    with qtbot.waitSignal(window.controller.state_changed):
-        window._load_image_path(str(image_path))
-
-    assert window.library_view.image_viewer.has_image
-
-
-def test_analyze_menu_actions_run_threshold_and_detect(qtbot, tmp_path, session_factory):
-    """Threshold/Detect moved from the removed toolbar into the Analyze menu (spec §1)."""
-    image_path = tmp_path / "sample.png"
-    Image.new("RGB", (24, 18), (255, 255, 255)).save(image_path)
-    window = MainWindow(session_factory=session_factory)
-    qtbot.addWidget(window)
-
-    with qtbot.waitSignal(window.controller.state_changed):
-        window._load_image_path(str(image_path))
-    assert window.threshold_action.isEnabled()  # Library mode is active by default (empty DB)
-
-    with qtbot.waitSignal(window.controller.state_changed):
-        window.threshold_action.trigger()
-    assert window.controller.state.img_threshold is not None
-
-    assert window.detect_action.isEnabled()
-    with qtbot.waitSignal(window.controller.state_changed):
-        window.detect_action.trigger()
-    assert window.controller.state.nclusters is not None
-
-
-def test_analyze_actions_disabled_outside_library_mode(qtbot, session_factory):
-    window = MainWindow(session_factory=session_factory)
-    qtbot.addWidget(window)
-    assert window.threshold_action.isEnabled()  # launch rule: empty DB -> Library
-
-    window._set_mode(SESSION)
-    assert not window.threshold_action.isEnabled()
-    assert not window.detect_action.isEnabled()
-
-    window._set_mode(LIBRARY)
-    assert window.threshold_action.isEnabled()
-    assert window.detect_action.isEnabled()
+    for gone in ("controller", "threshold_action", "detect_action", "_load_image_path", "_save_report"):
+        assert not hasattr(window, gone), gone
+    for gone in ("image_viewer", "histogram", "metric_cards", "diameter_card"):
+        assert not hasattr(window.library_view, gone), gone
+    assert [action.text() for action in window.menuBar().actions()] == ["&File", "&Help"]
 
 
 def test_first_image_path_from_mime(tmp_path):

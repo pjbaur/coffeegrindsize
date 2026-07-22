@@ -1076,6 +1076,38 @@ def test_excluding_a_run_while_a_shot_is_in_flight_leaves_the_analyzing_chip_int
     assert view.rail._chips[run_id].property("state") == "ok"
 
 
+def test_recalibrating_while_a_shot_is_in_flight_leaves_the_analyzing_chip_intact(
+    qtbot, view, controller, burr_set_id, good_image
+):
+    """7b-2.5: the rail rebuild now hangs off session *identity*, not off ``session_changed``.
+
+    ``recalibrate`` is the last same-session emitter of ``session_changed``, and the rebuild it
+    triggered destroyed the in-flight shot's path-keyed chip — a chip no rebuild can restore,
+    because the run row it would be rebuilt from does not exist yet. Deciding from
+    ``session_id != self._session_id`` makes that structurally impossible for *any* same-session
+    emitter, present or future, rather than exempting this one by name.
+    """
+    controller.start_session(burr_set_id)
+    _calibrate(controller)
+
+    view.receive_image(good_image)
+    with qtbot.waitSignal(controller.shot_started, timeout=15000):
+        _accept_prompt(qtbot, view, "9.0")
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+
+    _calibrate(controller)  # same session, new calibration -> session_changed re-emitted
+
+    assert good_image in view.rail._chips
+    assert view.rail._chips[good_image].property("state") == "analyzing"
+
+    # ...and the shot still completes into that same chip, re-keyed to its run id.
+    with qtbot.waitSignal(controller.shot_finished, timeout=15000) as blocker:
+        pass
+    run_id = blocker.args[0].id
+    assert good_image not in view.rail._chips
+    assert view.rail._chips[run_id].property("state") == "ok"
+
+
 def test_reanalyzing_keeps_the_open_drawers_tools_live_on_the_fresh_geometry(
     qtbot, view, controller, burr_set_id, good_image
 ):
@@ -1369,21 +1401,16 @@ def test_new_session_with_an_unusable_watch_folder_still_reports_why(window, bur
     assert "nope" in window.statusBar().currentMessage()
 
 
-def test_import_shot_in_session_mode_uses_the_cockpit_flow_not_the_library_loader(
-    window, burr_set_id, good_image, monkeypatch
-):
+def test_import_shot_in_session_mode_uses_the_cockpit_flow(window, burr_set_id, good_image, monkeypatch):
     from groundscope.qt import main_window as module
     from groundscope.qt.widgets.mode_switch import SESSION
 
     window.session_controller.start_session(burr_set_id)
     window._set_mode(SESSION)
     monkeypatch.setattr(module.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (good_image, "")))
-    loaded: list[str] = []
-    monkeypatch.setattr(window.controller, "load_image", lambda path: loaded.append(path))
 
     window._import_shot()
 
-    assert loaded == []  # Library's workspace loader was NOT used
     # isHidden(), not isVisible(): the window itself is never shown in these tests, and an
     # unshown ancestor makes every descendant "not visible" regardless of its own state.
     assert not window.session_view.grind_prompt.isHidden()
@@ -1400,18 +1427,38 @@ def test_window_drop_in_session_mode_reaches_the_cockpit(window, burr_set_id, go
     assert not window.session_view.grind_prompt.isHidden()
 
 
-def test_import_shot_in_library_mode_still_loads_into_the_workspace(window, good_image, monkeypatch):
+def test_import_shot_in_library_mode_switches_to_the_cockpit(window, burr_set_id, good_image, monkeypatch):
+    """7b-2.4: the Library workspace loader is gone; an image arriving there goes to the cockpit.
+
+    Replaces ``test_import_shot_in_library_mode_still_loads_into_the_workspace``, which pinned
+    the opposite behaviour (spec §2 gives the Session screen sole ownership of image intake).
+    """
+    from groundscope.qt import main_window as module
+    from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION
+
+    window.session_controller.start_session(burr_set_id)
+    window._set_mode(LIBRARY)
+    monkeypatch.setattr(module.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (good_image, "")))
+
+    window._import_shot()
+
+    assert window.stack.currentIndex() == SESSION
+    assert not window.session_view.grind_prompt.isHidden()
+
+
+def test_import_shot_with_no_active_session_stays_put_and_says_why(window, good_image, monkeypatch):
+    """Nowhere to send it: the user keeps their place in the Library and hears the reason,
+    rather than being dropped into an empty cockpit that silently swallowed the image."""
     from groundscope.qt import main_window as module
     from groundscope.qt.widgets.mode_switch import LIBRARY
 
     window._set_mode(LIBRARY)
     monkeypatch.setattr(module.QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (good_image, "")))
-    loaded: list[str] = []
-    monkeypatch.setattr(window.controller, "load_image", lambda path: loaded.append(path))
 
     window._import_shot()
 
-    assert loaded == [good_image]
+    assert window.stack.currentIndex() == LIBRARY
+    assert "No active session" in window.statusBar().currentMessage()
 
 
 def test_cockpit_status_messages_reach_the_status_bar(window, burr_set_id):

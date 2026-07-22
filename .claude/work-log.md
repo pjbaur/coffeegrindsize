@@ -3062,3 +3062,82 @@ optional dedup. Fixing all of it before merge, same scope as 7b-1 (sidebar only)
   label branches), run 3x, 0 failures; `ruff check .` clean; `ruff format --check` clean on all 3
   touched Python files; `from groundscope.qt.app import main` imports; `git diff
   groundscope/core groundscope/analysis` empty.
+
+---
+
+[2026-07-22 17:30] - Phase 7b-2: Library detail panes, delete confirmations, Analyze-bridge retirement
+
+### Context
+Phase 7b-2 of the Session Cockpit redesign (`docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`,
+§3 "Library Mode"), the final feature dispatch. Branch `feature/session-cockpit`, baseline
+commit `81556a19` at 314 passing. Tasks 7b-2.1 … 7b-2.6.
+
+### Actions Taken
+- **7b-2.5 first, as its own commit** (self-contained and independent of the rest):
+  `SessionView._on_session_changed` now derives `rebuild_rail` from session *identity*
+  (`session_id != self._session_id`) instead of from the signal, so `recalibrate` — the last
+  same-session emitter of `session_changed` — can no longer destroy in-flight chips. Extracted
+  `_busy_cursor` to a new leaf module `groundscope/qt/feedback.py` and the drawer's
+  no-overlay hint to `constants.NO_OVERLAY_HINT`, both now shared with Library.
+  - `groundscope/qt/session_view.py`, `groundscope/qt/feedback.py`,
+    `groundscope/qt/constants.py`, `tests/qt/test_cockpit.py`
+- **7b-2.1/2.2** New `groundscope/qt/library/` subpackage: `run_pane.py`, `session_pane.py`,
+  `burr_set_pane.py`, `run_table_pane.py`, `placeholder_pane.py`, `_common.py` (formatters,
+  thumbnail loader with placeholder, hit/miss verdict). Panes are database-free; `LibraryView`
+  issues every query and hands them plain data.
+- `groundscope/qt/library_view.py` rewritten: `QSplitter(Sidebar | QStackedWidget of panes)`,
+  a "Start Session" header row, and an `InspectDrawer` overlay. Wired `session_selected` (7b-1
+  emitted it with no consumer).
+- **7b-2.3** Delete confirmations in `MainWindow._delete_collection_item` + `_deletion_plan`,
+  counting exactly what each cascade takes. Added `repository.delete_session` (it did not
+  exist) and a "Delete Session" item to the sidebar's session context menu.
+- **7b-2.4** Retired the Phase-5 Analyze bridge: Analyze menu, `threshold_action`/
+  `detect_action`, `_update_analyze_actions_enabled`, `_load_image_path`, `_save_report`
+  (+ File ▸ Save Report), `_open_run`, `_run_saved`/`_run_loaded`/`_update_metrics`,
+  `_reference_line_selected`, and `MainWindow`'s `QtAnalysisController` entirely. The sidebar's
+  burr-set "New Run" became "New Session".
+- **7b-2.6** New `tests/qt/test_library.py` (35 tests). Seven existing tests deleted or
+  rewritten; all seven logged in `.claude/test-change-log.md`.
+
+### Decisions
+- **`SessionPsdChart`, not `HistogramPanel`, for run detail.** `HistogramPanel.update_from_state`
+  needs a live `AnalysisState`; a persisted run carries only `psd_json`. `HistogramPanel` was
+  *not* deleted — flagged as a Phase 8 decision along with `ImageViewer`'s Library usage,
+  `MetricCard`, `NewRunDialog` and `QtAnalysisController`.
+- **Library hosts its own `InspectDrawer`** rather than routing "Open Inspect" to the cockpit.
+  Routing there would have required resuming the run's session — which the spec restricts to the
+  most recent session per burr set, and which is impossible for a legacy run with NULL
+  `session_id`. Hosting it keeps every stored run inspectable.
+- **`SessionController.reanalyze_run` now takes its base params from the run's *own* session
+  row** (`_base_params_for_run`), not from whatever session is active. Behaviour-preserving in
+  the cockpit (rail runs always belong to the active session, and `recalibrate` writes to that
+  row too); required in Library, where re-analysis happens with a different session or none
+  active — the old behaviour would have re-run detection at the default `pixel_scale=None` and
+  raised out of the metrics layer.
+- **"Active session" for deletes means the row the controller is holding**, not
+  `ended_at IS NULL`: only a held session has a queue and a watcher that need ending, and a
+  resumed session keeps its `ended_at`.
+- `_new_session` deliberately takes no arguments — it is a `QAction.triggered` slot, and that
+  signal's `checked` bool is a valid `int` that would silently become a burr-set id.
+
+### Issues / Blockers
+- None blocking. One finding worth recording: the Library manual pipeline being retired had been
+  **non-functional end to end since Phase 5** — nothing could put `ImageViewer` into
+  `SELECT_REFERENCE` after `StepPanel` was removed, and `_reference_line_selected` was a stub, so
+  no pixel scale could ever be set and Save Report would raise in the metrics layer. The deleted
+  test only passed because it set `state.params.pixel_scale` by hand.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Phase 8 (cleanup only). Inputs listed above: consumer-less `HistogramPanel`, `MetricCard`,
+  `QualityGauge` (via MetricCard), `NewRunDialog`, `QtAnalysisController`, `StepPanel`,
+  `StepperBar`, and `Sidebar.set_run_list` (still tested, no longer called by the window).
+
+### Plan Tracking
+- Phase 7b-2, tasks 7b-2.1 … 7b-2.6 — all complete.
+- Gate: `tests/qt/` → 241 passed; full suite → **349 passed** (314 baseline − 4 deleted + 4 new
+  outside `test_library.py` + 35 in `test_library.py`), 0 failures; `ruff check .` clean;
+  `ruff format --check` clean on every touched file; `from groundscope.qt.app import main`
+  imports; `git diff groundscope/core groundscope/analysis` empty.

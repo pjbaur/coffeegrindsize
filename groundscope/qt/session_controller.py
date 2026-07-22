@@ -628,8 +628,9 @@ class SessionController(QObject):
             if run is None:
                 raise ValueError(f"Run {run_id} not found")
             image_path = run.image_path
+            base = self._base_params_for_run(session, run)
 
-        params = self._merge_params(params_json)
+        params = self._merge_params(params_json, base=base)
         ctrl = AnalysisController()
         ctrl.load_image(image_path)
         ctrl.state.params = params
@@ -791,8 +792,30 @@ class SessionController(QObject):
                 setattr(params, key, extra[key])
         return params
 
-    def _merge_params(self, params_json: dict | None) -> AnalysisParams:
-        """Overlay per-run detection overrides onto the session's params.
+    def _base_params_for_run(self, session: OrmSession, run: Any) -> AnalysisParams:
+        """Calibration + params to re-analyze ``run`` under: *its own* session's, not the active one.
+
+        In the cockpit the two are the same thing — every run in the rail belongs to the active
+        session, and ``recalibrate`` writes its new values to that session's row as well as to
+        ``self._params``, so reading either gives the same answer. Library mode is where they
+        diverge: a run is inspected and re-analyzed from a detail pane while a *different*
+        session, or none at all, is active. Taking ``self._params`` there would re-run detection
+        under the wrong calibration and persist metrics computed at the wrong pixel scale — or,
+        with the default ``pixel_scale=None``, fail outright in the metrics layer.
+
+        Falls back to the active session's params, then to defaults, for a run with no session of
+        its own (a legacy row, spec §4). Nothing recorded the calibration those were analyzed
+        under, so there is no better answer to give than the current one.
+        """
+        session_id = getattr(run, "session_id", None)
+        if session_id is not None:
+            row = repository.get_session(session, int(session_id))
+            if row is not None:
+                return self._params_from_session(row)
+        return self._params if self._params is not None else AnalysisParams()
+
+    def _merge_params(self, params_json: dict | None, *, base: AnalysisParams | None = None) -> AnalysisParams:
+        """Overlay per-run detection overrides onto ``base`` (default: the active session's params).
 
         Unknown keys raise rather than being dropped, matching the repository
         modules' "unknown field is a caller bug" idiom. Silently discarding them
@@ -804,7 +827,8 @@ class SessionController(QObject):
         unknown keys: that reads persisted rows, where forward compatibility
         matters, whereas this validates caller input at an API boundary.
         """
-        base = self._params if self._params is not None else AnalysisParams()
+        if base is None:
+            base = self._params if self._params is not None else AnalysisParams()
         merged = replace(base)  # copy — never mutate the session's params in place
         for key, value in (params_json or {}).items():
             if key not in _SESSION_PARAM_KEYS:

@@ -215,6 +215,15 @@ def update_session(session: OrmSession, session_id: int, **fields: Any) -> Sessi
     return sess
 
 
+def delete_session(session: OrmSession, session_id: int) -> None:
+    """Delete a session; its runs go with it via the ORM cascade on ``Session.runs``."""
+    sess = session.get(Session, session_id)
+    if sess is None:
+        raise ValueError(f"Session {session_id} not found")
+    session.delete(sess)
+    session.flush()
+
+
 def session_runs(session: OrmSession, session_id: int, *, include_excluded: bool = False) -> list[Run]:
     stmt = select(Run).where(Run.session_id == session_id)
     if not include_excluded:
@@ -356,6 +365,7 @@ __all__ = [
     "delete_burr_set",
     "delete_grinder",
     "delete_run",
+    "delete_session",
     "end_session",
     "get_burr_set",
     "get_grinder",

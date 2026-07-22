@@ -20,4 +20,11 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 # can't drift out of sync with each other's string literal.
 QUEUED_SHOT_DISCARDED_MARKER = "queued shot discarded"
 
-__all__ = ["IMAGE_SUFFIXES", "QUEUED_SHOT_DISCARDED_MARKER"]
+# Why the inspect drawer's region/erase tools are disabled for a run. Raw cluster geometry is
+# never persisted (spec §4 stores summary metrics plus a binned ``psd_json``), so those tools
+# can only act on an ``AnalysisState`` the caller still holds in memory. Both drawer hosts —
+# the cockpit (``session_view.py``) and Library's run detail (``library_view.py``) — show this
+# same sentence, so it lives here rather than being typed out twice.
+NO_OVERLAY_HINT = "Detection detail isn't stored with a run — Re-analyze to recompute it."
+
+__all__ = ["IMAGE_SUFFIXES", "NO_OVERLAY_HINT", "QUEUED_SHOT_DISCARDED_MARKER"]

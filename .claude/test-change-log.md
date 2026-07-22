@@ -641,3 +641,302 @@ mechanics" case, not a weakening. The replacement asserts the same two facts the
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_main_window_load_image_updates_viewer (deleted)
+
+### Original Behavior
+Asserted that `MainWindow._load_image_path(path)` put the image into
+`window.library_view.image_viewer` (`.has_image` True). It failed after Phase 7b-2 because
+neither `_load_image_path` nor `LibraryView.image_viewer` exists any more.
+
+### Change Made
+Deleted from `tests/qt/test_phase_d.py`. Replaced in the same file by
+`test_phase_5_analyze_bridge_is_retired`, which asserts the whole removed surface is gone
+(`MainWindow.controller`, `threshold_action`, `detect_action`, `_load_image_path`,
+`_save_report`; `LibraryView.image_viewer`/`histogram`/`metric_cards`/`diameter_card`; menu bar
+== File + Help).
+
+### Justification
+Task 7b-2.4 retires the Phase-5 Analyze bridge, of which `_load_image_path` and the
+`QtAnalysisController`-driven image viewer were the two halves. The behaviour under test was
+deliberately removed by the design (spec §1 removes the toolbar/manual pipeline; spec §2 gives
+the Session screen sole ownership of image intake), so this is the "requirements changed" case,
+not a failing assertion being silenced. The still-valid part — "an image handed to the window
+ends up somewhere useful" — is now asserted by
+`tests/qt/test_cockpit.py::test_import_shot_in_library_mode_switches_to_the_cockpit` and
+`test_import_shot_with_no_active_session_stays_put_and_says_why`.
+
+### Risk Assessment
+- Could this hide a real bug? No. `ImageViewer.set_image`/`has_image` is still covered directly
+  by `test_image_viewer_sets_image_and_mode` in the same file, and the viewer's live consumers
+  (`InspectDrawer`, `CalibrationSheet`) are covered by `tests/qt/test_cockpit*.py`.
+- What might go untested? Nothing: the deleted assertion was about a code path that no longer
+  exists, and its removal is now pinned positively by `test_phase_5_analyze_bridge_is_retired`
+  (a test that fails if anyone reintroduces the bridge).
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: removed `_load_image_path`, `QtAnalysisController` ownership.
+- `groundscope/qt/library_view.py`: rewritten as tree + detail panes.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_analyze_menu_actions_run_threshold_and_detect (deleted)
+
+### Original Behavior
+Loaded an image via `_load_image_path`, then triggered `window.threshold_action` and
+`window.detect_action` and asserted `state.img_threshold` / `state.nclusters` were populated.
+It failed because the Analyze menu and both actions were removed.
+
+### Change Made
+Deleted from `tests/qt/test_phase_d.py`; the removal itself is pinned by
+`test_phase_5_analyze_bridge_is_retired` (same file).
+
+### Justification
+Phase 5 added Analyze ▸ Threshold/Detect explicitly as a temporary bridge "for reassessment once
+Session mode and the inspect drawer ship". Both have shipped, and 7b-2.4 retires the bridge.
+Crucially the workflow this test exercised was already **non-functional end to end**: the
+Library workspace had no way to set a pixel scale after Phase 5 removed `StepPanel` (the only
+widget that ever put `ImageViewer` into `SELECT_REFERENCE`), and `MainWindow`'s
+`_reference_line_selected` was a stub that only wrote a status message — so a manually
+thresholded+detected image raised `ValueError("State missing cluster axes or pixel_scale")` on
+save. This test passed only because it stopped short of saving.
+
+### Risk Assessment
+- Could this hide a real bug? No. The *analysis* being tested (threshold → detect) is covered
+  directly at every other layer: `tests/core/test_controller.py` (headless pipeline, golden
+  snapshot), `tests/qt/test_phase_d.py::test_qt_controller_load_image_emits_state_changed`
+  (the Qt wrapper still exists and is still tested), and
+  `tests/qt/test_session_controller.py::test_happy_path_persists_run_with_psd` (the same two
+  steps run for real inside the cockpit's worker).
+- What might go untested? Only the *menu wiring* to those steps, which no longer exists.
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: `_build_menus` no longer creates the Analyze menu.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_analyze_actions_disabled_outside_library_mode (deleted)
+
+### Original Behavior
+Asserted `threshold_action`/`detect_action` were enabled in Library mode and disabled in Session
+mode (`_update_analyze_actions_enabled`). Failed because all three symbols were removed.
+
+### Change Made
+Deleted from `tests/qt/test_phase_d.py`.
+
+### Justification
+This test existed solely to gate the Phase-5 bridge to the mode that owned it. With the bridge
+gone there is nothing to gate; keeping a mode-gating test for actions that do not exist would be
+asserting the absence of a thing twice (`test_phase_5_analyze_bridge_is_retired` already asserts
+the actions are absent).
+
+### Risk Assessment
+- Could this hide a real bug? No. Mode switching itself — the only other behaviour this test
+  touched — remains covered by `tests/qt/test_smoke.py::test_mode_switch_toggles_stacked_index`,
+  `test_cmd_1_and_cmd_2_switch_modes` and both launch-rule tests.
+- What might go untested? Nothing that still exists.
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: removed `_update_analyze_actions_enabled` and the
+  `stack.currentChanged` connection that drove it.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_main_window_open_run_loads_image → test_main_window_open_run_shows_the_run_detail_pane
+
+### Original Behavior
+Called `window._open_run(run_id)` and asserted the stored run's image landed in
+`library_view.image_viewer`, that `controller.state.img_source.size == (26, 18)`, that
+`controller.selected_run_id == run_id`, and that `library_view.diameter_card.value_label.text()
+== "500 μm"`. Failed because `MainWindow.controller`, `_open_run`, the image viewer and the
+metric cards were all removed.
+
+### Change Made
+Renamed and rewritten in `tests/qt/test_sidebar.py`. It now emits
+`sidebar.run_open_requested` (the same user gesture — double-click / "Open Run") and asserts the
+detail stack swapped to the Run pane, that the pane is bound to that run id, and that its D50
+reads `"500 µm"`.
+
+### Justification
+"Open a stored run and see its numbers" is preserved; only the surface changed, from an image
+workspace plus metric cards to the Run detail pane spec §3 describes. The assertion set is
+equivalent, not weaker: the D50 check survives verbatim (modulo the micro-sign the new panes use
+consistently with the charts and the sidebar), and "which run is on screen" is asserted through
+`run_pane.run_id` rather than `controller.selected_run_id`. The dropped image-size assertion
+tested that the *source image* was decoded into the analysis workspace; the Run pane deliberately
+does not decode the source image (it shows the stored thumbnail and draws its curve from
+`psd_json`), so there is nothing equivalent to assert. Image decoding on demand is still covered
+where it still happens — `tests/qt/test_library.py::test_open_inspect_opens_the_drawer_on_the_selected_run`
+and the two re-analysis tests there.
+
+### Risk Assessment
+- Could this hide a real bug? No. The rewritten test drives the same signal the sidebar really
+  emits and asserts on rendered content, and `tests/qt/test_library.py` adds 35 tests over the
+  same surface (per-node-kind pane swap, metrics, PSD line count, edited badge, sortable tables,
+  legacy runs).
+- What might go untested? The removed `QtAnalysisController.open_run`/`load_run` path. It still
+  has unit coverage via `groundscope.qt.run_lifecycle.load_run`
+  (`tests/qt/test_session_controller.py`), and `QtAnalysisController` itself now has no
+  production consumer — flagged as a Phase 8 decision.
+
+### Linked Code Changes
+- `groundscope/qt/library_view.py`, `groundscope/qt/library/*`: the new detail panes.
+- `groundscope/qt/main_window.py`: `_open_run`, `_run_loaded`, `_update_metrics` removed.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- Phase 8: decide the fate of `QtAnalysisController`, `HistogramPanel`, `MetricCard`,
+  `NewRunDialog` and `StepPanel`/`StepperBar`, all now consumer-less.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_save_report_creates_run_and_assets (deleted; assertions migrated)
+
+### Original Behavior
+Loaded an image with `_load_image_path`, hand-populated `controller.state` (including
+`state.params.pixel_scale = 10.0`, which no UI path could set), stubbed `NewRunDialog` to
+Accepted, called `_save_report`, and asserted the created run's image and thumbnail existed under
+`storage.images_dir()` / `storage.thumbnails_dir()` and that `n_particles`, `d50_um`,
+`quality_score` and `distribution_tag` were populated. Failed because `_load_image_path` and
+`_save_report` were removed.
+
+### Change Made
+Deleted from `tests/qt/test_sidebar.py`. Its assertions were **migrated** to a new test on the
+successor path: `tests/qt/test_session_controller.py::test_saved_shot_copies_its_image_and_thumbnail_into_app_storage`,
+which runs the real cockpit shot pipeline and asserts the same storage-location and
+metric-column facts (plus one the original lacked: the stored path is not the caller's path, so
+it is demonstrably a copy). Its stale helper `_populate_state_for_save` and the now-unused
+`numpy`/`Path`/`QDialog`/`storage` imports went with it.
+
+### Justification
+Save Report is removed by design — spec §1 lists the surviving menu bar as "File (New Session,
+Import Shot, Export), Help/About", and spec's own Problem section calls out `"Save Report" opens
+a dialog titled "New Run"` as a defect. Its function (get a run recorded) is subsumed by the
+cockpit, which saves every shot automatically. The test also depended on setting
+`state.params.pixel_scale` by hand precisely because the UI it was testing could not do it (see
+the `test_analyze_menu_actions...` entry above) — so it was pinning a workflow that no user could
+complete. The genuinely valuable assertions were about `save_current_run`'s storage contract, and
+those were carried over intact rather than dropped.
+
+### Risk Assessment
+- Could this hide a real bug? No — this is the one deletion where losing coverage was a real
+  risk, and it was addressed by migration rather than by argument. The migrated test was
+  confirmed to exercise `storage.images_dir()`/`thumbnails_dir()` through the same
+  `run_lifecycle.save_current_run` call the original did.
+- What might go untested? `QtAnalysisController.save_current_run` (the Qt wrapper's own
+  error-reporting branches). It has no production consumer left; noted for Phase 8.
+- `NewRunDialog` itself is still covered by `test_new_run_dialog_payload`, which was left intact
+  (it constructs the dialog directly and does not go through `MainWindow`).
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: `_save_report` and the File ▸ Save Report action removed;
+  `NewRunDialog` no longer imported.
+- `groundscope/qt/widgets/sidebar.py`: the burr-set context menu's "New Run" (whose only handler
+  was `_save_report`) became "New Session", signal `new_run_requested` → `new_session_requested`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- Phase 8: `NewRunDialog` and `QtAnalysisController.save_current_run` are now consumer-less.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_import_shot_in_session_mode_uses_the_cockpit_flow_not_the_library_loader
+
+### Original Behavior
+Monkeypatched `window.controller.load_image` to record calls and asserted it was NOT called
+(`loaded == []`) while the grind prompt was armed. Failed because `MainWindow.controller` no
+longer exists.
+
+### Change Made
+Renamed to `test_import_shot_in_session_mode_uses_the_cockpit_flow` in `tests/qt/test_cockpit.py`
+and the `loaded == []` half removed; the grind-prompt assertion is unchanged.
+
+### Justification
+The negative assertion existed to prove Import Shot did not fall through to the *other*
+recipient. There is no other recipient now — the Library workspace loader is gone — so the
+assertion is unfalsifiable rather than merely passing. The positive assertion that carried the
+test's meaning ("the cockpit's intake armed") is untouched. Its absent-loader half is now
+asserted once, structurally, by
+`tests/qt/test_phase_d.py::test_phase_5_analyze_bridge_is_retired`.
+
+### Risk Assessment
+- Could this hide a real bug? No. The routing decision now has *more* coverage than before: two
+  new tests pin both branches of `_route_image_path`
+  (`test_import_shot_in_library_mode_switches_to_the_cockpit`,
+  `test_import_shot_with_no_active_session_stays_put_and_says_why`).
+- What might go untested? Nothing.
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: `_route_image_path` no longer branches on the active mode.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.
+
+---
+
+[2026-07-22 17:26] - Test Change: test_import_shot_in_library_mode_still_loads_into_the_workspace → test_import_shot_in_library_mode_switches_to_the_cockpit
+
+### Original Behavior
+Asserted that File ▸ Import Shot while in Library mode called `window.controller.load_image`
+with the chosen path — i.e. it pinned the Library workspace as the recipient. Failed because
+`MainWindow.controller` no longer exists.
+
+### Change Made
+Rewritten in `tests/qt/test_cockpit.py` to assert the **opposite** behaviour: with a session
+running, importing from Library switches the window to Session mode and arms the cockpit's grind
+prompt. A companion test was added for the other branch: with no session running, the window
+stays in Library and the status bar carries the reason.
+
+### Justification
+This is the one inverted expectation in this phase, and it is deliberate. Spec §2 gives the
+Session screen sole ownership of image intake ("drag-and-drop anywhere on the session screen,
+plus an optional watch folder"), and spec §1 removes the Library-side import affordances
+("The sidebar drop card and '+ New Analysis' button"). The old expectation was correct only
+while the Phase-5 bridge existed. Answer to the required question: this is fixing the test to
+match a requirement that changed, not hiding a bug — the previous recipient was removed on
+purpose, and the replacement asserts that images still reach a real destination rather than
+being dropped.
+
+### Risk Assessment
+- Could this hide a real bug? The specific bug worth worrying about is "an imported image
+  silently goes nowhere". Both tests exist precisely to make that impossible to ship: one
+  asserts arrival at the prompt, the other asserts an explicit user-visible explanation when
+  there is nowhere to send it.
+- What might go untested? The Library workspace loader, which is gone.
+
+### Linked Code Changes
+- `groundscope/qt/main_window.py`: `_route_image_path` sends every image to
+  `SessionView.receive_image`, switching mode first when a session is active.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

@@ -1067,3 +1067,55 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:40] - Test Change: test_qt_controller_load_image_emits_state_changed (deleted)
+
+### Original Behavior
+- In `tests/qt/test_phase_d.py`, constructed a `QtAnalysisController`, loaded an image, and
+  asserted `state_changed` fired and the controller's `img_source` reflected the loaded image.
+
+### Change Made
+- Deleted the test function from `tests/qt/test_phase_d.py`; trimmed its import to
+  `from groundscope.qt.controller import first_image_path_from_mime` (dropping
+  `QtAnalysisController`, no other test in the file used it).
+- Linked deletion: the `QtAnalysisController` class in `groundscope/qt/controller.py` removed;
+  the module's two free functions (`polygon_arrays`, `first_image_path_from_mime`) and their
+  imports kept, since both are still called by live code
+  (`session_controller.py::redetect_in_region` and `main_window.py`/`session_view.py`'s drag-drop
+  handlers respectively). The class's two now-unused private helpers (`_image_path_from_input`,
+  `_image_path_from_source`) were removed with it — `grep -rn` confirmed no caller outside the
+  class.
+
+### Justification
+- The brief flagged `QtAnalysisController` as "referenced by 3 files" needing verification.
+  Reading each: `main_window.py`'s and `library_view.py`'s mentions are past-tense docstring
+  prose ("Through Phase 7b-1 this window also owned a `QtAnalysisController`...", "...a
+  `HistogramPanel` driven by `QtAnalysisController` — as a transitional measure") describing
+  retired design, not imports; `session_controller.py`'s is a one-line comment ("mirrors
+  QtAnalysisController"). `grep -rn "QtAnalysisController("` across `groundscope/` found zero
+  constructor calls outside this test file — no production code instantiates it. The prior
+  phase's work-log already named it a Phase 8 cleanup candidate, explicitly noting the module's
+  `first_image_path_from_mime` helper as the actual live dependency.
+
+### Risk Assessment
+- Could this hide a real bug? No — the class has no live caller, so no shipped behavior depended
+  on this test.
+- What now goes untested? Nothing live. Image loading for the cockpit's own pipeline is covered
+  by `tests/qt/test_cockpit.py` and `tests/qt/test_session_controller.py` against
+  `SessionController`, the redesign's actual controller.
+
+### Linked Code Changes
+- `groundscope/qt/controller.py`: removed `QtAnalysisController` class, `_image_path_from_input`,
+  `_image_path_from_source`, and their now-unused imports (`datetime`, `Image`, `QObject`,
+  `Signal`, `Session`, `sessionmaker`, `AnalysisController`, `ControllerError`, `AnalysisState`,
+  and the `run_lifecycle` names it alone used). Updated the module and `polygon_arrays`
+  docstrings, which described `QtAnalysisController` in the present tense, to reflect its
+  removal.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

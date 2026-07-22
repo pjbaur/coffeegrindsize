@@ -11,21 +11,9 @@ from PySide6.QtCore import QMimeData, QUrl
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 
-from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
+from groundscope.qt.controller import first_image_path_from_mime
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
-
-
-def test_qt_controller_load_image_emits_state_changed(qtbot, tmp_path):
-    image_path = tmp_path / "sample.png"
-    Image.new("RGB", (20, 12), (255, 255, 255)).save(image_path)
-    controller = QtAnalysisController()
-
-    with qtbot.waitSignal(controller.state_changed):
-        controller.load_image(image_path)
-
-    assert controller.state.img_source is not None
-    assert controller.state.img_source.size == (20, 12)
 
 
 def test_image_viewer_sets_image_and_mode(qtbot):

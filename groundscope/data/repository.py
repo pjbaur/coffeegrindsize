@@ -194,18 +194,12 @@ def active_session(session: OrmSession, burr_set_id: int) -> Session | None:
 
 
 def active_session_any(session: OrmSession) -> Session | None:
-    stmt = (
-        select(Session).where(Session.ended_at.is_(None)).order_by(Session.started_at.desc())
-    )
+    stmt = select(Session).where(Session.ended_at.is_(None)).order_by(Session.started_at.desc())
     return session.scalars(stmt).first()
 
 
 def list_sessions(session: OrmSession, burr_set_id: int) -> list[Session]:
-    stmt = (
-        select(Session)
-        .where(Session.burr_set_id == burr_set_id)
-        .order_by(Session.started_at.desc())
-    )
+    stmt = select(Session).where(Session.burr_set_id == burr_set_id).order_by(Session.started_at.desc())
     return list(session.scalars(stmt))
 
 
@@ -221,9 +215,7 @@ def update_session(session: OrmSession, session_id: int, **fields: Any) -> Sessi
     return sess
 
 
-def session_runs(
-    session: OrmSession, session_id: int, *, include_excluded: bool = False
-) -> list[Run]:
+def session_runs(session: OrmSession, session_id: int, *, include_excluded: bool = False) -> list[Run]:
     stmt = select(Run).where(Run.session_id == session_id)
     if not include_excluded:
         stmt = stmt.where(Run.excluded.is_(False))

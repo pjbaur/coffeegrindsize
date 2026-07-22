@@ -4,9 +4,10 @@ We use SQLAlchemy 2.0 with the future-style API. SQLite needs ``PRAGMA
 foreign_keys=ON`` re-issued on every connection or ON DELETE CASCADE silently
 no-ops, so we wire that via ``connect`` event listener.
 
-Alembic is in the dependency list (Phase B1) but full migrations are deferred
-until the schema starts changing. For v1 we initialise via
-``Base.metadata.create_all``.
+Alembic is in the dependency list (Phase B1) but full migrations are deferred.
+For v1 we initialise via ``Base.metadata.create_all``; ``ensure_schema`` layers
+additive column migrations (new tables + ``ALTER TABLE ... ADD COLUMN``) on top
+for existing databases, without a full migration framework.
 """
 
 from __future__ import annotations

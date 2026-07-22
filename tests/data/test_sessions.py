@@ -167,9 +167,7 @@ def test_session_runs_excludes_by_default(session: OrmSession):
     bs_id = _setup_burr_set(session)
     sess = repo.create_session(session, bs_id)
     kept = repo.create_run(session, burr_set_id=bs_id, image_path="/a.png", session_id=sess.id)
-    excluded = repo.create_run(
-        session, burr_set_id=bs_id, image_path="/b.png", session_id=sess.id, excluded=True
-    )
+    excluded = repo.create_run(session, burr_set_id=bs_id, image_path="/b.png", session_id=sess.id, excluded=True)
 
     runs = repo.session_runs(session, sess.id)
     assert [r.id for r in runs] == [kept.id]
@@ -282,3 +280,90 @@ def test_ensure_schema_idempotent_and_adds_columns():
     with eng.begin() as conn:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(runs)")}
     assert {"session_id", "excluded", "params_json", "psd_json"} <= cols
+
+
+def test_ensure_schema_migrates_genuine_legacy_db():
+    """Exercise the real ALTER TABLE branch: a raw pre-Phase-1 ``runs`` table
+    (no session_id/excluded/params_json/psd_json), not one produced by
+    ``create_all`` (which already has the new columns and never touches the
+    ``if name not in cols`` branch)."""
+    eng = create_in_memory_engine()
+    with eng.begin() as conn:
+        conn.exec_driver_sql(
+            """
+            CREATE TABLE runs (
+                id INTEGER PRIMARY KEY,
+                burr_set_id INTEGER NOT NULL,
+                image_path VARCHAR(1024) NOT NULL,
+                thumbnail_path VARCHAR(1024),
+                captured_at DATETIME NOT NULL,
+                grind_setting VARCHAR(64),
+                dose_g FLOAT,
+                notes TEXT,
+                favorite BOOLEAN NOT NULL,
+                n_particles INTEGER,
+                d10_um FLOAT,
+                d50_um FLOAT,
+                d90_um FLOAT,
+                span FLOAT,
+                mean_diameter_mm FLOAT,
+                mean_roundness FLOAT,
+                quality_score INTEGER,
+                quality_label VARCHAR(32),
+                distribution_tag VARCHAR(32),
+                created_at DATETIME NOT NULL
+            )
+            """
+        )
+        conn.exec_driver_sql(
+            """
+            INSERT INTO runs (
+                id, burr_set_id, image_path, thumbnail_path, captured_at,
+                grind_setting, dose_g, notes, favorite, n_particles,
+                d10_um, d50_um, d90_um, span, mean_diameter_mm,
+                mean_roundness, quality_score, quality_label,
+                distribution_tag, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                1,
+                42,
+                "/legacy/img.png",
+                "/legacy/thumb.jpg",
+                "2024-06-01 00:00:00",
+                "3.2",
+                18.0,
+                "pre-migration run",
+                0,
+                12345,
+                300.0,
+                600.0,
+                900.0,
+                3.0,
+                0.6,
+                0.85,
+                82,
+                "Good",
+                "Filter",
+                "2024-06-01 00:00:00",
+            ),
+        )
+
+    ensure_schema(eng)
+
+    with eng.begin() as conn:
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(runs)")}
+        assert {"session_id", "excluded", "params_json", "psd_json"} <= cols
+
+        row = conn.exec_driver_sql(
+            "SELECT burr_set_id, image_path, notes, favorite, d50_um, session_id FROM runs WHERE id = 1"
+        ).fetchone()
+
+    assert row is not None
+    burr_set_id, image_path, notes, favorite, d50_um, session_id = row
+    assert burr_set_id == 42
+    assert image_path == "/legacy/img.png"
+    assert notes == "pre-migration run"
+    assert favorite == 0
+    assert d50_um == 600.0
+    assert session_id is None  # new column, added nullable, legacy row untouched

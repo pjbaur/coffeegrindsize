@@ -1,6 +1,6 @@
 """SQLAlchemy 2.0 declarative models for the Collections feature.
 
-Hierarchy: ``Grinder`` → ``BurrSet`` → ``Run``. ``ON DELETE CASCADE`` is set
+Hierarchy: ``Grinder`` → ``BurrSet`` → ``Session`` → ``Run``. ``ON DELETE CASCADE`` is set
 both in the SQL schema and via SQLAlchemy ``cascade="all, delete-orphan"`` so
 that the cascade fires regardless of whether deletes are issued through the
 ORM or by raw SQL.

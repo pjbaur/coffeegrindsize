@@ -14,7 +14,6 @@ pytest.importorskip("pytestqt")
 from groundscope.qt.controller import QtAnalysisController, first_image_path_from_mime
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.widgets.image_viewer import ImageViewer, ViewerMode
-from groundscope.qt.widgets.stepper import StepperBar
 
 
 def test_qt_controller_load_image_emits_state_changed(qtbot, tmp_path):
@@ -41,23 +40,6 @@ def test_image_viewer_sets_image_and_mode(qtbot):
     assert viewer.mode == ViewerMode.ERASE
     assert viewer.zoom > 0.10
     assert len(viewer.scene.items()) >= 1
-
-
-def test_stepper_reflects_state_progress(qtbot):
-    controller = QtAnalysisController()
-    stepper = StepperBar()
-    qtbot.addWidget(stepper)
-
-    stepper.update_from_state(controller.state)
-    assert stepper.active_index == 0
-
-    controller.load_image(Image.new("RGB", (10, 10), (255, 255, 255)))
-    stepper.update_from_state(controller.state)
-    assert stepper.active_index == 1
-
-    controller.set_pixel_scale(100)
-    stepper.update_from_state(controller.state)
-    assert stepper.active_index == 2
 
 
 def test_phase_5_analyze_bridge_is_retired(qtbot, session_factory):

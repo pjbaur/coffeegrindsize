@@ -140,23 +140,6 @@ QPushButton[modeSwitchButton="true"][active="true"] {
     color: #FFFFFF;
 }
 
-QFrame[stepperPill="true"] {
-    border-radius: 14px;
-    padding: 4px 12px;
-    background: #F5F2EE;
-    color: #6F665D;
-}
-
-QFrame[stepperPill="true"][active="true"] {
-    background: #5C3A1E;
-    color: #FFFFFF;
-}
-
-QFrame[stepperPill="true"][done="true"] {
-    background: #E5E0D8;
-    color: #1F1A15;
-}
-
 QFrame[shotChip="true"] {
     background: #FFFFFF;
     border: 1px solid #E5E0D8;

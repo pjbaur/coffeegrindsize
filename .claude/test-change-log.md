@@ -940,3 +940,45 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:30] - Test Change: test_stepper_reflects_state_progress (deleted)
+
+### Original Behavior
+- In `tests/qt/test_phase_d.py`, constructed a `StepperBar` (five-pill workflow stepper) and a
+  `QtAnalysisController`, and asserted `active_index` advanced as image/scale state progressed.
+
+### Change Made
+- Deleted the test function and its now-unused `from groundscope.qt.widgets.stepper import
+  StepperBar` import from `tests/qt/test_phase_d.py`.
+- File path: `tests/qt/test_phase_d.py`.
+- Linked deletion: `groundscope/qt/widgets/stepper.py` (`StepperBar`) removed outright.
+
+### Justification
+- Is this fixing the test or hiding a bug? Neither — `StepperBar` is dead code. `grep -rn
+  StepperBar groundscope/ tests/` before this change showed only the widget's own definition and
+  this test constructing it; no production widget (`main_window.py`, `session_view.py`,
+  `library_view.py`, cockpit assembly) imports or instantiates it. The prior phase's own
+  work-log entry (Phase 7b-2 completion) already named `StepperBar` as a Phase 8 cleanup
+  candidate. This is the direct unit test of a widget being removed by the redesign, so it goes
+  with it (CLAUDE.md test-integrity rule: legitimate when the code under test is deleted, not
+  when the test is inconvenient).
+
+### Risk Assessment
+- Could this hide a real bug? No — nothing in the shipped app can reach `StepperBar` anymore, so
+  no behavior it verified is still exercised by real code paths.
+- What scenarios now go untested? None that matter: the five-step workflow this stepper reflected
+  belonged to the Phase-5 manual Library pipeline, which `test_phase_5_analyze_bridge_is_retired`
+  (same file, kept) already pins as retired.
+
+### Linked Code Changes
+- `groundscope/qt/widgets/stepper.py` deleted.
+- `resources/styles/groundscope.qss`: removed the three `QFrame[stepperPill="true"]` rule blocks
+  (only consumer of that dynamic property).
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

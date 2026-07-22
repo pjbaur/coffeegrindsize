@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from groundscope.core.controller import AnalysisController, ControllerError
 from groundscope.core.state import AnalysisState
+from groundscope.qt.constants import IMAGE_SUFFIXES
 from groundscope.qt.run_lifecycle import (
     LoadedRun,
     SavedRun,
@@ -203,7 +204,7 @@ def first_image_path_from_mime(mime_data: Any) -> str | None:
         if not url.isLocalFile():
             continue
         path = Path(url.toLocalFile())
-        if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}:
+        if path.suffix.lower() in IMAGE_SUFFIXES:
             return str(path)
     return None
 

@@ -71,6 +71,7 @@ from groundscope.core.state import AnalysisParams
 from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.data.models import Session as SessionModel
+from groundscope.qt.constants import IMAGE_SUFFIXES
 from groundscope.qt.run_lifecycle import (
     SavedRun,
     apply_data_dir_env,
@@ -78,7 +79,6 @@ from groundscope.qt.run_lifecycle import (
     run_metrics_payload,
     save_current_run,
 )
-from groundscope.qt.widgets.sidebar import IMAGE_SUFFIXES
 
 # Debounce before submitting a newly-seen watched file: it may still be writing.
 _WATCH_DEBOUNCE_MS = 500
@@ -243,7 +243,14 @@ class SessionController(QObject):
             if Path(watch_folder).is_dir():
                 self.enable_watch(watch_folder)
             else:
-                self.disable_watch()
+                # Unlike the _on_directory_changed loss path (where the folder
+                # demonstrably vanished while being watched), this folder may just
+                # not be mounted yet (external drive, NAS share, a relaunch racing
+                # the mount). Persisting None here would permanently erase the
+                # setting on a transient failure, so leave the row untouched —
+                # _stop_watcher(), not disable_watch() — and let a later resume
+                # retry.
+                self._stop_watcher()
                 self.watch_folder_lost.emit(watch_folder)
         return self._active
 
@@ -264,6 +271,10 @@ class SessionController(QObject):
         self._active = None
         self._pixel_scale = None
         self._params = None
+        # Watching genuinely stops even though the ended row keeps its persisted
+        # watch_folder (see the _stop_watcher() comment above) — emit so a UI
+        # toggle bound to this signal doesn't show a stale "watching" state.
+        self.watch_folder_changed.emit(None)
         self.session_changed.emit(None)
 
     def recalibrate(self, pixel_scale: float, threshold: float, params_json: dict | None) -> None:
@@ -301,24 +312,33 @@ class SessionController(QObject):
         if not target.is_dir():
             raise ValueError(f"Watch folder does not exist: {folder}")
 
+        if self._watcher is not None and self._active.watch_folder == str(target):
+            # Already live-watching this exact folder: treat re-enabling as a
+            # no-op rather than tearing down and rebaselining. A rebaseline here
+            # would fold any file currently mid-debounce into the fresh baseline
+            # (already "seen") without ever submitting it.
+            return
+
         self._stop_watcher()  # drop any previous watcher/timers before rebaselining
 
         # Baseline the folder's existing contents so enabling a watch on a folder
         # that already holds a backlog of images does not bulk-import its history
         # (e.g. pointing at ~/AirDrop) — only files that appear *after* this point
         # are imported.
-        self._watch_seen = {
-            str(entry) for entry in target.iterdir() if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
-        }
+        seen = {str(entry) for entry in target.iterdir() if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES}
 
+        # Persist BEFORE installing the watcher: if update_session raises, the
+        # controller must not be left actively watching a folder the DB was never
+        # told about.
+        with session_scope(self.session_factory) as session:
+            row = repository.update_session(session, self._active.id, watch_folder=str(target))
+            self._active = row
+
+        self._watch_seen = seen
         watcher = QFileSystemWatcher(self)
         watcher.addPath(str(target))
         watcher.directoryChanged.connect(self._on_directory_changed)
         self._watcher = watcher
-
-        with session_scope(self.session_factory) as session:
-            row = repository.update_session(session, self._active.id, watch_folder=str(target))
-            self._active = row
         self.watch_folder_changed.emit(str(target))
 
     def disable_watch(self) -> None:
@@ -346,9 +366,23 @@ class SessionController(QObject):
             self.watch_folder_lost.emit(path)
             return
 
-        for entry in sorted(folder.iterdir()):
-            if not entry.is_file() or entry.suffix.lower() not in IMAGE_SUFFIXES:
-                continue
+        try:
+            candidates = [
+                entry
+                for entry in sorted(folder.iterdir())
+                if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
+            ]
+        except OSError:
+            # is_dir() above can still return True for a brief window before a
+            # mid-unmount directory (or one that just lost read permission) fully
+            # disappears; iterdir()/is_file() is where that actually surfaces.
+            # Treat it the same as the vanished-directory case rather than letting
+            # the exception escape this Qt slot.
+            self.disable_watch()
+            self.watch_folder_lost.emit(path)
+            return
+
+        for entry in candidates:
             entry_path = str(entry)
             if entry_path in self._watch_seen:
                 continue
@@ -356,18 +390,41 @@ class SessionController(QObject):
             # directoryChanged during the debounce window cannot double-schedule
             # this file — this is _watch_seen's whole job (see module docstring).
             self._watch_seen.add(entry_path)
-            timer = QTimer(self)
-            timer.setSingleShot(True)
-            timer.timeout.connect(lambda p=entry_path: self._submit_watched_file(p))
-            self._pending_watch_timers[entry_path] = timer  # keep alive until it fires
-            timer.start(_WATCH_DEBOUNCE_MS)
+            self._schedule_watch_submit(entry_path)
 
-    def _submit_watched_file(self, path: str) -> None:
+    def _schedule_watch_submit(self, path: str) -> None:
+        """Arm (or re-arm) the debounce timer for ``path``, capturing its current size.
+
+        The captured size is compared against the size at fire time in
+        :meth:`_submit_watched_file`; a mismatch means the file is still being
+        written, so the timer is re-armed rather than submitting a partial file.
+        """
+        try:
+            size = Path(path).stat().st_size
+        except OSError:
+            size = -1  # unreadable right now; the fire-time exists() check drops it if still gone
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda p=path, sz=size: self._submit_watched_file(p, sz))
+        self._pending_watch_timers[path] = timer  # keep alive until it fires
+        timer.start(_WATCH_DEBOUNCE_MS)
+
+    def _submit_watched_file(self, path: str, last_size: int) -> None:
         self._pending_watch_timers.pop(path, None)
         if not Path(path).exists():
             return  # vanished during the debounce window
         if self._active is None or self._pixel_scale is None:
             return  # session ended (or is not yet calibrated) while this was debouncing
+        try:
+            current_size = Path(path).stat().st_size
+        except OSError:
+            return  # vanished between the exists() check and stat(); drop silently
+        if current_size != last_size:
+            # Still growing (e.g. a large TIFF over AirDrop/SMB): re-arm instead of
+            # submitting a truncated file. ``path`` stays in _watch_seen throughout,
+            # so this is not treated as a "new" file by _on_directory_changed.
+            self._schedule_watch_submit(path)
+            return
         self.submit_shot(path)
 
     def _stop_watcher(self) -> None:
@@ -383,9 +440,11 @@ class SessionController(QObject):
             if directories:
                 self._watcher.removePaths(directories)
             self._watcher.directoryChanged.disconnect(self._on_directory_changed)
+            self._watcher.deleteLater()
             self._watcher = None
         for timer in self._pending_watch_timers.values():
             timer.stop()
+            timer.deleteLater()
         self._pending_watch_timers.clear()
         self._watch_seen.clear()
 

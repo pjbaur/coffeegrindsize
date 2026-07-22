@@ -1943,3 +1943,81 @@ auto-import on `SessionController`, per the Phase 4 task brief. Phases 1-3 merge
 ### Plan Tracking
 - `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 4: complete (4.1, 4.2, 4.3 done;
   gate green, incl. 3x repeat run of the new test file with no flakiness).
+
+---
+
+[2026-07-22 04:20] - Phase 4 review fixes
+
+### Context
+Addressing `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-myfork/e9f50f60-2169-4688-ab43-6c850955e1a6/scratchpad/task-4-review.md`
+(Phase 4 watch-folder review: Approved, 3 Important + several Minor findings) before landing.
+
+### Actions Taken
+- `groundscope/qt/session_controller.py`:
+  - **Important 1**: `resume_session`'s missing-folder branch now calls `_stop_watcher()` +
+  `watch_folder_lost.emit(...)` instead of `disable_watch()`, so a folder that is merely not-yet-
+  mounted at resume (external drive/NAS/relaunch racing a mount) no longer permanently erases the
+  persisted `watch_folder`.
+  - **Minor 1**: `_stop_watcher()` now calls `deleteLater()` on the torn-down `QFileSystemWatcher`
+  and each stopped `QTimer`, not just dropping the Python references.
+  - **Minor 2**: `end_session()` now also emits `watch_folder_changed(None)` so a bound UI toggle
+  does not show a stale "watching" state after a session ends.
+  - **Minor 3**: `_submit_watched_file` now re-checks `st_size` at fire time against the size
+  captured at schedule time (new `_schedule_watch_submit` helper); a mismatch re-arms the debounce
+  timer instead of submitting a still-growing file (e.g. a large TIFF over AirDrop/SMB).
+  - **Minor 5**: `_on_directory_changed`'s directory listing is now wrapped in `except OSError`
+  and treated identically to the vanished-directory case (folder-lost), covering permission-denied
+  / mid-unmount races that `is_dir()` alone does not catch.
+  - **Minor 6**: `enable_watch` now persists `watch_folder` via `update_session` BEFORE installing
+  the `QFileSystemWatcher`, so a raising DB write can no longer leave the controller watching an
+  unpersisted folder.
+  - **Minor 7**: `enable_watch` now early-returns as a no-op when already live-watching the exact
+  same folder, so a redundant re-enable mid-debounce can no longer drop an in-flight file by
+  folding it into a fresh baseline.
+- `groundscope/qt/constants.py` (new): `IMAGE_SUFFIXES`, moved out of `widgets/sidebar.py`.
+- `groundscope/qt/widgets/sidebar.py`: imports `IMAGE_SUFFIXES` from the new `constants.py`
+  instead of defining it.
+- `groundscope/qt/controller.py`: `first_image_path_from_mime`'s inline suffix literal replaced
+  with the same imported `IMAGE_SUFFIXES` constant — **Important 3**, kills the third copy and
+  fixes the controller-depends-on-a-QtWidgets-module layering inversion
+  (`session_controller.py` no longer imports from `qt/widgets/sidebar.py`).
+- `tests/qt/test_watch_folder.py` (+2 tests, 5 -> 7):
+  - **Important 2**: `test_starting_new_session_stops_previous_watcher` pins the session-switch
+  invariant (`_stop_watcher()` before `_active` is reassigned) that Risk 4 of the review found
+  correct but unpinned by any test.
+  - **Minor 4**: `test_resume_with_missing_folder_preserves_the_persisted_value` covers the
+  Important-1 fix directly.
+
+### Decisions
+- **`IMAGE_SUFFIXES` moved to a new neutral `groundscope/qt/constants.py`** rather than to
+  `qt/controller.py` (the review's other suggested option): the suffix set is genuinely shared by
+  three unrelated concerns (mime-drop parsing, sidebar drag-drop, watch-folder auto-import) and
+  none of them conceptually owns it; a dedicated, `QtWidgets`-free constants module avoids tying
+  it to any one of them and keeps `session_controller.py` headless-importable.
+  - **Minor 5's OSError guard treats ALL listing failures as folder-lost**, not a per-entry skip,
+  matching the review's explicit "uniform failure mode" ask — a partial/degraded listing is
+  treated the same as a vanished directory rather than silently importing a subset.
+- **Confirmed the two new tests via a manual red/green check**: reverted
+  `session_controller.py` to the pre-review-fix commit (`6987a779`) with the new tests kept —
+  `test_resume_with_missing_folder_preserves_the_persisted_value` failed as expected (proves
+  Important 1 was a real bug); `test_starting_new_session_stops_previous_watcher` passed even
+  against `6987a779`, which is correct and expected per the review (Risk 4: the code was already
+  right, only the pinning test was missing).
+
+### Issues / Blockers
+- Deferred per the review's explicit instruction: extracting a `WatchFolderMonitor` (Minor 8) and
+  the private-attribute assertion in test 3 (Minor 9) — both left for the final whole-branch
+  review.
+- None blocking.
+
+### Status
+- Completed
+
+### Next Steps
+- Phase 5 (navigation shell), per the plan.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 4: complete, review findings
+  addressed (3 Important, 5 of 9 Minor — the remaining 2 Minors explicitly deferred to the final
+  whole-branch review per team-lead instruction). Gate green: 7/7 watch-folder tests x3 runs, no
+  flakiness; full suite 148 passed; golden snapshot intact; ruff check + format clean.

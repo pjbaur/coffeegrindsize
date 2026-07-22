@@ -47,6 +47,14 @@ def burr_set_id(session_factory: sessionmaker[Session]) -> int:
 
 
 @pytest.fixture()
+def second_burr_set_id(session_factory: sessionmaker[Session]) -> int:
+    with session_scope(session_factory) as session:
+        grinder = repository.create_grinder(session, "Comandante C40")
+        burr_set = repository.create_burr_set(session, grinder.id, "Red Clix")
+        return burr_set.id
+
+
+@pytest.fixture()
 def controller(session_factory, data_dir):
     # data_dir sets GROUNDSCOPE_DATA_DIR so copy_image_into_storage lands in tmp.
     thread_pool = QThreadPool()
@@ -192,3 +200,63 @@ def test_watch_folder_lost_when_directory_removed(qtbot, controller, burr_set_id
     assert blocker.args[0] == str(watch_dir)
     assert changed == [None]  # watch_folder_changed(None) accompanies the loss
     assert controller.active_session.watch_folder is None
+
+
+# ---------------------------------------------------------------------------
+# 6. Session-switch invariant (review Important #2): a debounce timer scheduled
+#    under session A's watcher must never fire against session B. _stop_watcher()
+#    runs before _active is reassigned in start_session/resume_session/end_session;
+#    this pins that ordering so a future edit that drops or reorders it fails loudly
+#    instead of silently misattributing a shot (the exact hazard class that cost
+#    Phase 3's queue two review rounds).
+# ---------------------------------------------------------------------------
+def test_starting_new_session_stops_previous_watcher(
+    qtbot, controller, burr_set_id, second_burr_set_id, watch_dir, synthetic_two_circles_image, session_factory
+):
+    session_a = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.enable_watch(str(watch_dir))
+
+    dest = watch_dir / "shot.png"
+    synthetic_two_circles_image.save(dest)
+    controller._on_directory_changed(str(watch_dir))  # schedules a debounce timer under A
+
+    started: list[str] = []
+    controller.shot_started.connect(started.append)
+
+    session_b = controller.start_session(second_burr_set_id)
+    _calibrate(controller)
+
+    qtbot.wait(700)  # exceeds the 500ms debounce; the orphaned A timer must not fire
+
+    assert started == []
+    with session_scope(session_factory) as session_db:
+        assert repository.session_runs(session_db, session_a.id) == []
+        assert repository.session_runs(session_db, session_b.id) == []
+
+
+# ---------------------------------------------------------------------------
+# 7. resume_session's missing-folder branch (review Important #1 / Minor #4):
+#    a folder absent at resume time may just be transiently unmounted, so the
+#    persisted watch_folder must survive — unlike the _on_directory_changed loss
+#    path, which correctly clears it because the folder demonstrably vanished
+#    while being watched.
+# ---------------------------------------------------------------------------
+def test_resume_with_missing_folder_preserves_the_persisted_value(
+    qtbot, controller, burr_set_id, watch_dir, session_factory
+):
+    session = controller.start_session(burr_set_id)
+    _calibrate(controller)
+    controller.enable_watch(str(watch_dir))
+    shutil.rmtree(watch_dir)  # simulate the folder being gone by the time we resume
+    controller.end_session()
+
+    with qtbot.waitSignal(controller.watch_folder_lost, timeout=5000) as blocker:
+        resumed = controller.resume_session(session.id)
+
+    assert blocker.args[0] == str(watch_dir)
+    assert resumed.watch_folder == str(watch_dir)  # NOT erased — a later resume can retry
+
+    with session_scope(session_factory) as session_db:
+        row = repository.get_session(session_db, session.id)
+        assert row.watch_folder == str(watch_dir)

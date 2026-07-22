@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from groundscope.core.state import AnalysisParams
+from groundscope.qt.constants import IMAGE_SUFFIXES
 
 NODE_KIND_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 NODE_ID_ROLE = int(Qt.ItemDataRole.UserRole) + 2
@@ -35,8 +36,6 @@ NODE_FAVORITES = "favorites"
 NODE_GRINDER = "grinder"
 NODE_BURR_SET = "burr_set"
 NODE_RUN = "run"
-
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 
 @dataclass(frozen=True)
@@ -417,7 +416,9 @@ class Sidebar(QFrame):
         if kind is None:
             return None
         node_id = index.data(NODE_ID_ROLE)
-        return SidebarNode(kind=str(kind), id=None if node_id is None else int(node_id), source=index.data(NODE_OBJECT_ROLE))
+        return SidebarNode(
+            kind=str(kind), id=None if node_id is None else int(node_id), source=index.data(NODE_OBJECT_ROLE)
+        )
 
     def _set_advanced_visible(self, visible: bool) -> None:
         self.advanced_button.setArrowType(Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow)

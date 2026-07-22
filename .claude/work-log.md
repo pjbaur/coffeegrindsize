@@ -1529,3 +1529,69 @@ UI rethink after Phase G cutover. User flagged redesigned Qt UI as awkward. Brai
 ### Next Steps
 - User reviews spec.
 - Invoke writing-plans skill to produce implementation plan.
+
+---
+
+[2026-07-22 00:00] - Session Cockpit Phase 1: Data Layer
+
+### Context
+Plan `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 1. Add the `sessions` table and
+additive `runs` columns underneath the future Qt Session Cockpit UI. Data layer only — no UI, no
+core analysis changes.
+
+### Actions Taken
+- `groundscope/data/models.py` — added `Session(Base)` (table `sessions`) mirroring `BurrSet` style;
+  first JSON column in the codebase (`from sqlalchemy import JSON`) used for `Session.params_json`
+  and new `Run.params_json` / `Run.psd_json`. Added `BurrSet.sessions` cascade collection (kept
+  `BurrSet.runs` cascade intact — burr-set delete now cascades both). Added `Run.session_id`
+  (nullable FK, `ON DELETE CASCADE`), `Run.excluded` (non-null bool, default False, indexed),
+  `Run.session` relationship.
+- `groundscope/data/db.py` — added `ensure_schema(engine)`: `create_all` (creates `sessions` on
+  existing DBs) + `PRAGMA table_info(runs)` gated `ALTER TABLE ... ADD COLUMN` for the four new Run
+  columns. Idempotent. `init_schema` unchanged.
+- `groundscope/data/repository.py` — added `create_session`, `get_session`, `end_session`,
+  `active_session`, `active_session_any`, `list_sessions`, `update_session`, `session_runs`,
+  `set_run_excluded`; extended `_RUN_FIELDS` with `session_id, excluded, params_json, psd_json`;
+  appended all new names to `__all__`. Renamed the SQLAlchemy `Session` import to `OrmSession`
+  throughout the module (`session: OrmSession` on every function) to free the bare `Session` name
+  for the new domain model, matching the brief's literal `-> Session` return-type signatures.
+- `tests/conftest.py` — added `session_factory` fixture (in-memory engine + `ensure_schema` +
+  `get_session_factory`) and `data_dir` fixture (`monkeypatch.setenv(storage.ENV_OVERRIDE, ...)`).
+  Existing fixtures untouched.
+- `tests/data/test_sessions.py` — new file (21 tests): session CRUD round-trip, unknown-field /
+  missing-id errors, `list_sessions` ordering, `active_session` (newest-unended) and
+  `active_session_any` (global newest), `end_session`, `session_runs` exclude/include-excluded and
+  ordering, `set_run_excluded`, legacy NULL-`session_id` runs still list under their burr set,
+  session-delete cascades its runs, burr-set-delete cascades both runs and sessions, and
+  `ensure_schema` idempotency + column-presence via `PRAGMA table_info`.
+
+### Decisions
+- `Session` naming collision with `sqlalchemy.orm.Session`: resolved by aliasing the ORM import as
+  `OrmSession` in `repository.py` rather than aliasing the new model — keeps the brief's exact
+  `-> Session` signatures and matches the domain-model name used everywhere else (models.py, tests).
+  Confirmed no other module currently imports `groundscope.data.models.Session`-shaped names, so no
+  further collisions.
+- `ensure_schema` implemented exactly as specified in the brief (raw `PRAGMA table_info` + guarded
+  `ALTER TABLE`); `init_schema` left untouched for existing callers (Qt app boot, other tests).
+- Did not touch `groundscope/analysis/*` or `core/controller.py` (out of scope per brief).
+
+### Issues / Blockers
+- None. All new tests passed on first run against the implementation — no red-green iteration needed
+  beyond the initial collection-error check (confirmed the suite failed before implementing, per TDD).
+
+### Verification
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/data/ -v` → 44 passed (16 existing
+  repository + 7 existing storage + 21 new session tests).
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → 119 passed (98 baseline + 21 new).
+- `uv run --extra dev ruff check .` → All checks passed.
+- No test edits — `.claude/test-change-log.md` unchanged.
+
+### Status
+✅ Completed
+
+### Next Steps
+- Phase 2 (per the Session Cockpit plan): `SessionController` wrapping `QtAnalysisController`,
+  worker-thread analysis pipeline, QFileSystemWatcher watch folder.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-07-22-session-cockpit.md` Phase 1 (data layer): complete.

@@ -55,6 +55,27 @@ def init_schema(engine: Engine) -> None:
     Base.metadata.create_all(engine)
 
 
+_NEW_RUN_COLUMNS = [
+    ("session_id", "session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE"),
+    ("excluded", "excluded BOOLEAN NOT NULL DEFAULT 0"),
+    ("params_json", "params_json JSON"),
+    ("psd_json", "psd_json JSON"),
+]
+
+
+def ensure_schema(engine: Engine) -> None:
+    """Additive migration: create new tables, ALTER new columns onto ``runs``.
+
+    Safe to call on a fresh DB or an existing one; idempotent.
+    """
+    Base.metadata.create_all(engine)  # creates the new sessions table on existing DBs
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(runs)")}
+        for name, ddl in _NEW_RUN_COLUMNS:
+            if name not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE runs ADD COLUMN {ddl}")
+
+
 def get_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, expire_on_commit=False, future=True)
 

@@ -1,6 +1,10 @@
 import numpy as np
 import pytest
 from PIL import Image
+from sqlalchemy.orm import Session, sessionmaker
+
+from groundscope.data import storage
+from groundscope.data.db import create_in_memory_engine, ensure_schema, get_session_factory
 
 
 @pytest.fixture()
@@ -60,3 +64,17 @@ def sample_csv_content():
         "0,10.5,0.8,3.2,4.0,33.51,10.0\n"
         "1,20.3,0.7,4.1,5.8,81.05,10.0\n"
     )
+
+
+@pytest.fixture()
+def session_factory() -> sessionmaker[Session]:
+    engine = create_in_memory_engine()
+    ensure_schema(engine)
+    return get_session_factory(engine)
+
+
+@pytest.fixture()
+def data_dir(tmp_path, monkeypatch):
+    path = tmp_path / "data"
+    monkeypatch.setenv(storage.ENV_OVERRIDE, str(path))
+    return path

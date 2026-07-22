@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -59,6 +59,43 @@ class BurrSet(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    sessions: Mapped[list["Session"]] = relationship(
+        back_populates="burr_set",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    burr_set_id: Mapped[int] = mapped_column(
+        ForeignKey("burr_sets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+
+    bean: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    target_d50_um: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    target_tolerance_um: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    pixel_scale: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    threshold: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    params_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    watch_folder: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+
+    burr_set: Mapped["BurrSet"] = relationship(back_populates="sessions")
+    runs: Mapped[list["Run"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Run(Base):
@@ -68,6 +105,11 @@ class Run(Base):
     burr_set_id: Mapped[int] = mapped_column(
         ForeignKey("burr_sets.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    session_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
 
@@ -80,6 +122,7 @@ class Run(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     favorite: Mapped[bool] = mapped_column(default=False, index=True, nullable=False)
+    excluded: Mapped[bool] = mapped_column(default=False, index=True, nullable=False)
 
     # Distribution metrics — populated after the analysis pipeline completes.
     n_particles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -93,6 +136,10 @@ class Run(Base):
     quality_label: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     distribution_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
+    params_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    psd_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
 
     burr_set: Mapped["BurrSet"] = relationship(back_populates="runs")
+    session: Mapped[Optional["Session"]] = relationship(back_populates="runs")

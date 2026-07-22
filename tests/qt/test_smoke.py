@@ -16,7 +16,6 @@ from groundscope.data import repository
 from groundscope.data.db import session_scope
 from groundscope.qt.main_window import MainWindow
 from groundscope.qt.theme import apply as apply_theme
-from groundscope.qt.widgets.metric_card import MetricCard
 from groundscope.qt.widgets.mode_switch import LIBRARY, SESSION, ModeSwitch
 
 
@@ -30,13 +29,6 @@ def test_theme_applies(qtbot, qapp):
     apply_theme(qapp)
     # QSS may be empty if file missing in CI; we only assert no exception
     assert qapp.styleSheet() is not None
-
-
-def test_metric_card_renders(qtbot):
-    card = MetricCard("Average Diameter (D50)", "412 μm", "Filter")
-    qtbot.addWidget(card)
-    card.show()
-    assert card.isVisible()
 
 
 def test_no_toolbar_exists(qtbot, session_factory):

@@ -982,3 +982,88 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+---
+
+[2026-07-22 17:35] - Test Change: test_metric_card_renders (deleted)
+
+### Original Behavior
+- In `tests/qt/test_smoke.py`, constructed a bare `MetricCard` and asserted it renders visible.
+
+### Change Made
+- Deleted the test function and its now-unused `from groundscope.qt.widgets.metric_card import
+  MetricCard` import from `tests/qt/test_smoke.py`.
+- Linked deletion: `groundscope/qt/widgets/metric_card.py` (`MetricCard`, `DiameterCard`,
+  `UniformityCard`, `ParticlesCard`, `QualityCard`) removed outright.
+
+### Justification
+- `grep -rn "MetricCard\|DiameterCard\|UniformityCard\|ParticlesCard\|QualityCard" groundscope/
+  tests/` before this change showed only `metric_card.py`'s own definitions and test usages
+  (`test_smoke.py`, `tests/qt/test_phase_e.py`) — no production widget constructs any of these
+  cards. `tests/qt/test_phase_d.py::test_phase_5_analyze_bridge_is_retired` already pins
+  `"metric_cards"`/`"diameter_card"` as absent from `window.library_view`. The prior phase's
+  work-log named `MetricCard` a Phase 8 cleanup candidate. Direct unit test of a deleted widget.
+
+### Risk Assessment
+- Could this hide a real bug? No — no live code path constructs a `MetricCard`.
+- What now goes untested? Nothing live; the right-column metric-card layout it exercised was
+  part of the retired Phase-5 Library workspace.
+
+### Linked Code Changes
+- `groundscope/qt/widgets/metric_card.py` deleted.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.
+
+---
+
+[2026-07-22 17:35] - Test Change: tests/qt/test_phase_e.py (file deleted: test_quality_gauge_renders, test_metric_cards_populate_from_metrics, test_histogram_panel_updates_both_tabs)
+
+### Original Behavior
+- `test_quality_gauge_renders` rendered a bare `QualityGauge` and asserted its paint/score/tag.
+- `test_metric_cards_populate_from_metrics` populated `DiameterCard`/`UniformityCard`/
+  `ParticlesCard`/`QualityCard` from computed distribution metrics.
+- `test_histogram_panel_updates_both_tabs` built a `HistogramPanel` and asserted both its
+  Histogram and Cumulative tabs render the expected axis label.
+- All three tests exercised only widgets from `metric_card.py`, `quality_gauge.py`, and
+  `histogram_panel.py`.
+
+### Change Made
+- Deleted `tests/qt/test_phase_e.py` in full (every test in the file targeted a widget removed in
+  this same change; no test in the file covered anything else).
+- Linked deletions: `groundscope/qt/widgets/quality_gauge.py` (`QualityGauge` — its only
+  consumer, `QualityCard`, is also removed) and `groundscope/qt/widgets/histogram_panel.py`
+  (`HistogramPanel`) removed outright.
+
+### Justification
+- `grep -rn QualityGauge groundscope/ tests/` showed only `metric_card.py`'s `QualityCard`
+  (removed above) and this file's own test — no other widget imports `QualityGauge`.
+- `grep -rn HistogramPanel groundscope/ tests/` showed the class definition, this file's test,
+  and three *docstring-only* mentions (`library_view.py`, `library/run_pane.py`,
+  `session_psd_chart.py`) explaining design history — none of them `import` or construct
+  `HistogramPanel`. `library_view.py`'s actual import list (read in full) has no
+  `histogram_panel` import. `SessionPsdChart` is `run_pane.py`'s real PSD widget instead (its
+  docstring explains why `HistogramPanel` couldn't serve there).
+- The prior phase's work-log explicitly flagged `HistogramPanel` and `MetricCard`/`QualityGauge`
+  as Phase 8 cleanup candidates ("not deleted — flagged as a Phase 8 decision").
+
+### Risk Assessment
+- Could this hide a real bug? No — none of the three widgets has a live production consumer left
+  after this change.
+- What now goes untested? Nothing live. The historical docstring mentions of `HistogramPanel` in
+  `library_view.py`, `run_pane.py`, and `session_psd_chart.py` are left as-is (they narrate why
+  the redesign chose `SessionPsdChart` instead, matching this codebase's convention of recording
+  phase history in prose — see `inspect_drawer.py`'s note on the already-removed `StepPanel`).
+
+### Linked Code Changes
+- `groundscope/qt/widgets/quality_gauge.py` deleted.
+- `groundscope/qt/widgets/histogram_panel.py` deleted.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

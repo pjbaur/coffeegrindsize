@@ -3220,3 +3220,104 @@ each candidate fresh, read every hit, and delete only what has zero live consume
   groundscope.qt.app import main"` imports; `git diff 934dbd81..HEAD -- groundscope/analysis
   groundscope/core` empty; `git grep -n <each deleted symbol>` returns only historical
   docs/logs/comments, no dangling code references.
+
+---
+
+[2026-07-22 19:40] - Phase 8b: Polish, Assets, Docs
+
+### Context
+Final implementation dispatch for the Session Cockpit redesign, per
+`/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-myfork/e9f50f60-2169-4688-ab43-6c850955e1a6/scratchpad/task-8b-brief.md`.
+8a left the suite at 342 passing. Scope: one real user-facing gap (orphaned image/thumbnail
+files on delete), a small deferred worker-hardening item, a stale docstring, a QSS audit, and
+docs. No version bump / tag — that happens only after the final whole-branch review.
+
+### Actions Taken
+- **8b.1 (orphaned-asset deletion).** Added `storage.delete_run_assets(image_path,
+  thumbnail_path)` in `groundscope/data/storage.py` — removes both files if present, but only
+  when each path resolves inside its *own* managed dir (`images_dir()`/`thumbnails_dir()`);
+  refuses anything outside storage and never raises (missing file, refused path, failed unlink
+  are all logged and skipped). Added four Qt-free functions to `groundscope/qt/run_lifecycle.py`
+  (`delete_run_and_assets`, `delete_session_and_assets`, `delete_burr_set_and_assets`,
+  `delete_grinder_and_assets`) that collect every affected run's asset paths *before* the
+  cascading `repository.delete_*` call removes the rows, then remove the files after. Rewired
+  `main_window._DELETERS` to these lifecycle functions in place of the plain
+  `repository.delete_*` calls; `_delete_collection_item` no longer opens its own `session_scope`
+  since each lifecycle function owns one. Tests: `tests/data/test_storage.py` (6 new,
+  storage-level guard/no-op cases), `tests/qt/test_run_lifecycle.py` (new file, 9 tests, Qt-free,
+  against `data_dir`), plus 2 new MainWindow-level integration tests in `tests/qt/test_library.py`
+  seeding *real* copied-in files (unlike that file's usual fake `/nonexistent/shot.png` paths) to
+  prove the full delete flow removes them end to end.
+- **8b.2 (worker hardening).** `AnalysisWorker.run()` caught `except Exception` only; a
+  `BaseException` escaping `detect_particles` would emit neither terminal signal and wedge
+  `SessionController._busy` forever. Added a `finally` that emits a generic `failed` only if
+  neither branch already emitted (an `emitted` flag guards against a double emit on the normal
+  paths). Removed the `# pragma: no cover` now that `run()` is directly unit-tested. New test in
+  `tests/qt/test_session_controller.py` calls `worker.run()` synchronously (not through a real
+  `QThreadPool`) with `detect_particles` monkeypatched to raise a `BaseException` subclass — a
+  throwaway probe confirmed that letting such an exception actually cross the C++/Python boundary
+  of a `QRunnable` on a worker thread aborts the process outright on PySide6 6.11, so the direct
+  call is the only safe way to exercise this. Confirms exactly one `failed` signal fires before
+  the exception propagates, and that a fresh worker afterward is unaffected.
+- **8b.3 (stale docstring).** Reworded `session_psd_chart.py`'s module docstring, which still
+  called the widget "distinct from `HistogramPanel`, which stays untouched for the Library
+  run-detail pane" — `HistogramPanel` was deleted in 8a, and Library's run-detail pane has used
+  `SessionPsdChart` itself since Phase 7. Checked the other five historical mentions the brief
+  flagged (`library_view.py`, `main_window.py`, `session_controller.py`, `run_pane.py`,
+  `inspect_drawer.py`, `test_session_controller.py`) — all narrate retired design accurately
+  (past tense, or explaining a superseded decision without claiming anything false about current
+  behavior); left them.
+- **8b.4 (QSS audit).** Read every `setProperty`/`setObjectName` call under `groundscope/qt/`
+  against `resources/styles/groundscope.qss`. Found no invalid Qt pseudo-states (no
+  `:first-of-type`/`:nth-child`/etc.); every QSS `#Name` selector matches a real
+  `setObjectName`; every dynamic property a widget sets (`shotChip`/`state`/`excluded`,
+  `calibrationChip`/`calibrated`, `modeSwitchButton`/`segment`/`active`, `primary`, `grindPrompt`,
+  `hit`) has a matching selector; no selector targets an 8a-removed widget (the `stepperPill`
+  rule was already removed in 8a per that phase's log). Two things noted but deliberately **not**
+  changed: (1) the session header's `watch_toggle`/calibration-sheet's `advanced_toggle` rely on
+  Qt's native `:checked` pseudo-state with no QSS override — consistent with every other
+  plain-action button in the app (e.g. End Session), never had one, not a regression; (2) the
+  active-session tree marker is intentionally *not* QSS — `sidebar.py::_mark_active_session`'s own
+  docstring explains `QStandardItem` cannot carry a Qt property, so it's styled directly via
+  font/foreground in Python. **Conclusion: the QSS was already correct; no changes made.**
+- **8b.5 (docs).** `CLAUDE.md`: Project Overview now describes the two-mode (Session/Library)
+  shell, `SessionController` + worker-thread pipeline + watch folder, and the Grinder → Burr Set
+  → Session → Run hierarchy. `GROUNDSCOPE_PLAN.md`: added a section noting the Session Cockpit
+  redesign supersedes the Phase A–G UI this plan tracked, pointing at
+  `docs/superpowers/plans/2026-07-22-session-cockpit.md` and its spec; Phases A–G left untouched.
+  `README.md`: feature description rewritten for the Session/Library modes (no screenshots
+  section exists to update).
+- 4 commits: `819b75b0` (8b.1), `1eb9b243` (8b.2), `63cced2b` (8b.3), `caf940f2` (8b.5). Staged
+  only the files each commit touched — never `git add -A`; the two stray untracked files
+  (`CLAUDE_GROUNDSCOPE.md`, `CoffeeGrindSize20260502.png`) were left alone throughout.
+
+### Decisions
+- Named the lifecycle functions `delete_*_and_assets` rather than reusing `repository.delete_*`
+  names, and changed their signature to take the session *factory* (not an open session) — each
+  owns its own `session_scope` so it can query descendant runs' asset paths before the cascade
+  delete removes the rows that hold them, then delete the files after the transaction commits.
+- Tested the worker's exotic-`BaseException` guarantee via a direct, synchronous `run()` call
+  rather than a real `QThreadPool` dispatch, after a throwaway probe script showed the latter
+  aborts the process — the direct call keeps the exception inside ordinary Python control flow,
+  which is exactly where the `finally` guarantee lives, without the crash risk.
+- Left the QSS file untouched after a full audit rather than inventing changes to look busy, per
+  the brief's explicit instruction to say so when it's already correct.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Whole-branch review, then version bump + tag (explicitly out of scope for this phase).
+
+### Plan Tracking
+- Task brief: `/private/tmp/claude-501/-Users-paulbaur-projects-coffee-grind-size-myfork/e9f50f60-2169-4688-ab43-6c850955e1a6/scratchpad/task-8b-brief.md`,
+  all five tasks (8b.1–8b.5) resolved.
+- Verification gate: full suite `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` →
+  **360 passed** (342 baseline + 18 new: 6 storage + 9 run_lifecycle + 2 library integration + 1
+  worker), run 3 times, 0 occurrences of the known intermittent `FigureCanvasQTAgg already
+  deleted` teardown message across all 3 runs; `ruff check .` clean; `ruff format --check` clean
+  on every touched Python file; `python -c "from groundscope.qt.app import main"` imports;
+  `git diff -- groundscope/analysis groundscope/core` empty (core untouched).

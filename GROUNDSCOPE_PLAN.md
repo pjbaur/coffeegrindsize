@@ -127,6 +127,24 @@ Rename to Groundscope, delete old tkinter code, polish.
 
 ---
 
+---
+
+## Session Cockpit Redesign (supersedes the Phase A–G UI) ✅
+
+Phases A–G above shipped the tkinter → Qt migration with the mockup's three-paradigm layout
+(persistent stepper, metric cards, manual Save Report). That UI has since been replaced by the
+**Session Cockpit redesign**: a two-mode (Session / Library) shell built around a new `Session`
+entity (Grinder → Burr Set → Session → Run), a `SessionController` + off-thread analysis worker
+driving an automatic shoot → analyze → compare → adjust loop, and an optional watch folder. The
+manual stepper/metric-card/Save-Report flow this plan describes no longer exists in the app.
+
+This plan's phases (A–G) are left as-is below for implementation history — they are not
+rewritten or re-verified here. The redesign has its own plan and spec:
+- Plan: `docs/superpowers/plans/2026-07-22-session-cockpit.md`
+- Spec: `docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`
+
+---
+
 ## Out of Scope (this plan)
 
 - Sparklines on metric cards (need historical-data UX design)

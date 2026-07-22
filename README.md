@@ -1,6 +1,6 @@
 # Groundscope
 
-Qt desktop app for coffee grind particle-size analysis. Groundscope imports images, detects particles, measures grind sizes, stores grinder/burr/run history, and produces PSD histograms and distribution metrics.
+Qt desktop app for coffee grind particle-size analysis, built around two modes: a **Session** cockpit that auto-analyzes each shot as you dial in a grind (drop an image or point it at a watch folder) and charts it against a target distribution, and a **Library** for browsing grinder → burr set → session → run history with PSD and trend charts. Groundscope imports images, detects particles, measures grind sizes, and stores the full history in a local database.
 
 **Originally by:** Jonathan Gagné, MIT 2018
 **Fork purpose:** Groundscope Qt desktop modernization

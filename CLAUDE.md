@@ -7,6 +7,13 @@ Qt desktop app for coffee grind particle-size analysis. Detects particles, measu
 - **App package:** `groundscope/`
 - **Qt entry point:** `groundscope.qt.app:main`
 - **Core modules:** analysis, persistence, config, utils, and models live under `groundscope/`
+- **UI shape:** two modes — Session (the cockpit: shoot → auto-analyze → compare → adjust) and
+  Library (browse collection history) — switched via a mode toggle in the main window.
+  `SessionController` owns the active session, drives each shot's detection on a background
+  worker thread, and writes to the DB back on the main thread; an optional watch folder
+  auto-imports new images into the active session.
+- **Collection hierarchy:** Grinder → Burr Set → Session → Run. A `Run` can also hang directly
+  off a Burr Set with a NULL `session_id` (a legacy/imported row with no session).
 - **Originally by:** Jonathan Gagné, MIT 2018
 - **Current target:** Python 3.10+
 

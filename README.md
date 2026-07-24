@@ -1,9 +1,9 @@
-# Coffee Grind Size Analyzer
+# Groundscope
 
-Desktop application for analyzing coffee grind particle sizes from images. Detects particles, measures sizes, and produces particle size distribution (PSD) histograms.
+Qt desktop app for coffee grind particle-size analysis, built around two modes: a **Session** cockpit that auto-analyzes each shot as you dial in a grind (drop an image or point it at a watch folder) and charts it against a target distribution, and a **Library** for browsing grinder → burr set → session → run history with PSD and trend charts. Groundscope imports images, detects particles, measures grind sizes, and stores the full history in a local database.
 
-**Original author:** Jonathan Gagné (MIT License, 2018)
-**Fork purpose:** Modernization of the codebase
+**Originally by:** Jonathan Gagné, MIT 2018
+**Fork purpose:** Groundscope Qt desktop modernization
 
 ## Setup
 
@@ -18,15 +18,14 @@ Requires Python 3.10+.
 ## Running
 
 ```bash
-python coffeegrindsize.py
+groundscope
 ```
 
 ## Testing
 
 ```bash
-pytest -v                    # Run all 43 tests
-pytest --cov=coffeegrindsize # Coverage report
-ruff check .                 # Lint
+pytest -v
+ruff check .
 ```
 
 ## Modernization Status
@@ -34,39 +33,31 @@ ruff check .                 # Lint
 | Phase | Description | Status |
 |-------|-------------|--------|
 | 0 | Project infrastructure (`pyproject.toml`, `.gitignore`, `tests/`) | Done |
-| 1 | Comprehensive test suite (43 tests) | Done |
+| 1 | Comprehensive test suite | Done |
 | 2 | Code cleanup (pdb removal, bare excepts, wildcard imports, mutation bug) | Done |
-| 3 | Module restructuring (extract analysis, io, ui modules) | Pending |
-| 4 | Python 3.10+ modernization (deprecated APIs, type hints) | Pending |
-| 5 | CI/CD pipeline (GitHub Actions) | Pending |
-| 6 | Optional UX modernization | Pending |
+| 3 | Module restructuring (extract analysis, io, ui modules) | Done |
+| 4 | Python 3.10+ modernization (deprecated APIs, type hints) | Done |
+| 5 | CI/CD pipeline (GitHub Actions) | Done |
+| 6 | Qt app foundation and UX modernization | Done |
+| G | Groundscope branding, polish, and cutover | Done |
 
-See `IMPLEMENTATION_PLAN.md` for the detailed roadmap and `MODERNIZATION_ASSESSMENT.md` for the full analysis.
+See `IMPLEMENTATION_PLAN.md` and `GROUNDSCOPE_PLAN.md` for roadmap history and active cutover work.
 
 ## Project Structure
 
 ```
-coffeegrindsize.py          # Main application (monolithic, to be refactored in Phase 3)
-tests/                      # Test suite
-  conftest.py               # Shared fixtures (tk_root, gui, synthetic images)
-  test_pure_functions.py    # smooth, weighted_stddev, attainable_mass, ey_simulate, lighter
-  test_geometry.py          # points_along_polygon
-  test_clustering.py        # quick_cluster
-  test_threshold.py         # threshold_image
-  test_particle_detection.py
-  test_statistics.py        # update_statistics
-  test_io.py                # save_data/load_data round-trip
-  test_defaults.py          # Module constants
-  test_snapshot.py          # Golden-file regression test
+groundscope/                # Core analysis, persistence, and Qt desktop app
+tests/                      # Regression and Qt tests
 pyproject.toml              # Build config, dependencies, tool settings
 ```
 
 ## Dependencies
 
 - numpy, scipy — numerical computations
-- matplotlib — plotting (TkAgg backend)
+- matplotlib — plotting
 - Pillow (PIL) — image processing
 - pandas — data I/O
+- PySide6 — Qt desktop UI
 
 ## License
 

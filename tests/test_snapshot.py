@@ -1,9 +1,27 @@
+"""Golden-file snapshot test.
+
+This is the contract for analysis correctness during the Tk → Qt migration.
+The test drives the headless :class:`AnalysisController` (no GUI). The
+clustering loop in the controller is a byte-identical extraction of the
+legacy ``coffeegrindsize_GUI.launch_psd`` body, so the same synthetic image
+must produce the same per-cluster metrics in ``golden_clusters.csv``.
+
+If this test starts failing after a controller change, the controller has
+diverged — fix it. Do **not** regenerate the golden file unless the legacy
+GUI also produces the new values; that change must be logged in
+``.claude/test-change-log.md``.
+"""
+
+from __future__ import annotations
+
 import os
 
 import numpy as np
 import pandas as pd
 import pytest
 from numpy.testing import assert_allclose
+
+from groundscope.core import AnalysisController, AnalysisParams, AnalysisState
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 GOLDEN_CSV = os.path.join(FIXTURES_DIR, "golden_clusters.csv")
@@ -25,43 +43,43 @@ def _create_synthetic_psd_image():
     return Image.fromarray(arr)
 
 
-def _run_pipeline(gui):
-    """Run threshold + launch_psd + refresh on synthetic image."""
+def _run_pipeline(controller: AnalysisController) -> dict[str, np.ndarray]:
     img = _create_synthetic_psd_image()
-    gui.img_source = img
-    gui.polygon_alpha = None
-    gui.polygon_beta = None
-    gui.threshold_var.set("58.8")
-    gui.pixel_scale_var.set("10.0")
-    gui.max_cluster_axis_var.set("100")
-    gui.min_surface_var.set("3")
-    gui.min_roundness_var.set("0")
-    gui.maxcost_var.set("0.35")
-    gui.last_image_x = 500
-    gui.last_image_y = 500
+    controller.load_image(img)
+    controller.state.params = AnalysisParams(
+        threshold=58.8,
+        max_cluster_axis=100.0,
+        min_surface=3.0,
+        min_roundness=0.0,
+        reference_threshold=0.4,
+        maxcost=0.35,
+        quick=False,
+        pixel_scale=10.0,
+    )
 
-    gui.threshold_image(None)
-    assert gui.mask_threshold is not None
+    controller.apply_threshold()
+    assert controller.state.mask_threshold is not None
 
-    gui.launch_psd(None)
+    controller.detect_particles()
 
+    st = controller.state
     return {
-        "SURFACE": gui.clusters_surface.copy(),
-        "LONG_AXIS": gui.clusters_long_axis.copy(),
-        "SHORT_AXIS": gui.clusters_short_axis.copy(),
-        "ROUNDNESS": gui.clusters_roundness.copy(),
-        "VOLUME": gui.clusters_volume.copy(),
+        "SURFACE": st.clusters_surface.copy(),
+        "LONG_AXIS": st.clusters_long_axis.copy(),
+        "SHORT_AXIS": st.clusters_short_axis.copy(),
+        "ROUNDNESS": st.clusters_roundness.copy(),
+        "VOLUME": st.clusters_volume.copy(),
     }
 
 
 class TestGoldenFileSnapshot:
-    @pytest.fixture(autouse=True)
-    def setup(self, gui):
-        self.gui = gui
+    @pytest.fixture()
+    def controller(self) -> AnalysisController:
+        return AnalysisController(AnalysisState())
 
-    def test_generate_golden_file(self):
+    def test_generate_golden_file(self, controller):
         """Generate golden snapshot if it doesn't exist yet."""
-        data = _run_pipeline(self.gui)
+        data = _run_pipeline(controller)
 
         if not os.path.exists(GOLDEN_CSV):
             os.makedirs(FIXTURES_DIR, exist_ok=True)

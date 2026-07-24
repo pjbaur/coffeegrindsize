@@ -1,17 +1,25 @@
-# Coffee Grind Size Analyzer
+# Groundscope
 
-Desktop application for analyzing coffee grind particle sizes from images. Detects particles, measures sizes, and produces particle size distribution (PSD) histograms.
+Qt desktop app for coffee grind particle-size analysis. Detects particles, measures sizes, stores grinder/burr/run history, and produces PSD histograms.
 
 ## Project Overview
 
-- **Main file:** `coffeegrindsize.py` — 3,222-line monolithic Python file
-- **GUI class:** `coffeegrindsize_GUI` (62 methods) — requires tkinter root to instantiate
-- **Original author:** Jonathan Gagné (MIT License, 2018)
-- **Current target:** Python 3.7 (EOL)
+- **App package:** `groundscope/`
+- **Qt entry point:** `groundscope.qt.app:main`
+- **Core modules:** analysis, persistence, config, utils, and models live under `groundscope/`
+- **UI shape:** two modes — Session (the cockpit: shoot → auto-analyze → compare → adjust) and
+  Library (browse collection history) — switched via a mode toggle in the main window.
+  `SessionController` owns the active session, drives each shot's detection on a background
+  worker thread, and writes to the DB back on the main thread; an optional watch folder
+  auto-imports new images into the active session.
+- **Collection hierarchy:** Grinder → Burr Set → Session → Run. A `Run` can also hang directly
+  off a Burr Set with a NULL `session_id` (a legacy/imported row with no session).
+- **Originally by:** Jonathan Gagné, MIT 2018
+- **Current target:** Python 3.10+
 
 ## Modernization Effort
 
-This fork is being modernized. See `IMPLEMENTATION_PLAN.md` for the detailed roadmap and `MODERNIZATION_ASSESSMENT.md` for the full analysis.
+This fork has moved from legacy Coffee Grind Size Analyzer/tkinter code to the Groundscope Qt desktop app. See `GROUNDSCOPE_PLAN.md` for cutover tracking and `IMPLEMENTATION_PLAN.md` for modernization history.
 
 ### Phases
 1. **Phase 0:** Project setup (branch, `.gitignore`, `pyproject.toml`, `tests/`)
@@ -20,41 +28,32 @@ This fork is being modernized. See `IMPLEMENTATION_PLAN.md` for the detailed roa
 4. **Phase 3:** Module restructuring (extract analysis, io, ui modules)
 5. **Phase 4:** Python 3.10+ modernization
 6. **Phase 5:** CI/CD pipeline
-7. **Phase 6:** Optional UX modernization
+7. **Phase 6:** Qt desktop app foundation
+8. **Phase G:** Groundscope branding, polish, and cutover
 
 ## Key Constraint
 
-All methods live on the GUI class and require a tkinter root to instantiate. Testing strategy works around this using:
-- Hidden `Tk()` root with `withdraw()` for GUI-dependent tests
-- Pure function extraction for computational methods
-- Synthetic image fixtures for integration tests
+Groundscope is now the primary package and desktop entry point. Preserve regression behavior while keeping imports, docs, and desktop entry points on `groundscope.*`.
 
 ## Dependencies
 
 - numpy, scipy — numerical computations
-- matplotlib — plotting (TkAgg backend)
+- matplotlib — plotting
 - Pillow (PIL) — image processing
 - pandas — data I/O
+- PySide6 — Qt desktop UI
 
 ## Testing Strategy
 
-When tests are added, they will cover:
-- **Pure functions:** `smooth()`, `weighted_stddev()`, `attainable_mass_simulate()`, `ey_simulate()`, `lighter()`
-- **Geometry:** `points_along_polygon()`, `quick_cluster()`
-- **Image analysis:** `threshold_image()`, `launch_psd()`, `refresh_cluster_data()`
-- **I/O:** `load_data()`, `save_data()` round-trip
-- **Golden-file snapshots:** Full pipeline regression tests
+Tests cover core analysis behavior, persistence, controller workflows, and Qt UI integration. Do not change tests unless requirements changed; log any test edits in `.claude/test-change-log.md`.
 
 ## Known Issues
 
-- `weighted_stddev()` mutates its input weights array (line 2742)
-- Debug code left in production (`pdb` imports at lines 24–26, 1670)
-- Bare `except:` clauses swallow errors silently
-- Deprecated APIs: `np.fromstring`, `Image.ANTIALIAS`
+- macOS packaging remains optional/follow-up unless Phase G time permits.
 
 ## Build Artifacts
 
-The `App/` directory contains a pre-built macOS .app bundle with Python 3.7. This should be removed from version control and produced via CI instead.
+Do not treat old `App/` artifacts as source of truth. Future app bundles should be produced from current Groundscope packaging.
 
 ## 🔁 Persistent Work Log
 
@@ -208,4 +207,3 @@ When a test fails:
   - `plan.md`
   - `work-log.md`
 - Do not work outside the plan unless explicitly justified
-

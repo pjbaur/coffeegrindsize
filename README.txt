@@ -1,6 +1,5 @@
-To open the application simply launch the .app file located at /App/dist/coffeegrindsize.app
+Groundscope is now launched from the Python package entry point:
 
-Please see this GitHub repo developed by Chris Saterlee for OS X and Windows installation packages of the app:
-https://github.com/csatt/coffeegrindsize/releases/tag/v1.0.0
+    groundscope
 
-Thanks a lot Chris !
+macOS app bundles should be built from packaging/groundscope.spec.

@@ -2,21 +2,21 @@
 
 class TestModuleConstants:
     def test_reference_objects_dict(self):
-        from coffeegrindsize import reference_objects_dict
+        from groundscope import reference_objects_dict
 
         assert len(reference_objects_dict) == 14
         assert reference_objects_dict["US Quarter"] == 24.26
         assert reference_objects_dict["Custom"] is None
 
     def test_comparison_class(self):
-        from coffeegrindsize import Comparison
+        from groundscope import Comparison
 
         c = Comparison(a=1, b="hello")
         assert c.a == 1
         assert c.b == "hello"
 
     def test_default_constants(self):
-        from coffeegrindsize import (
+        from groundscope import (
             coffee_cell_size,
             def_max_cluster_axis,
             def_maxcost,
@@ -37,7 +37,7 @@ class TestModuleConstants:
         assert default_binsize == 0.1
 
     def test_display_names(self):
-        from coffeegrindsize import (
+        from groundscope import (
             histogram_image_display_name,
             original_image_display_name,
             outlines_image_display_name,

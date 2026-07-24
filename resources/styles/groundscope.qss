@@ -1,0 +1,206 @@
+/* Groundscope theme — Phase C */
+
+QMainWindow, QWidget {
+    background: #FAFAF7;
+    color: #1F1A15;
+}
+
+QFrame#Card, QFrame[card="true"] {
+    background: #FFFFFF;
+    border: 1px solid #E5E0D8;
+    border-radius: 12px;
+    padding: 12px;
+}
+
+QFrame#Sidebar {
+    background: #F5F2EE;
+    border: none;
+}
+
+QFrame#SessionHeader {
+    background: #FFFFFF;
+    border: 1px solid #E5E0D8;
+    border-radius: 12px;
+}
+
+QPushButton[calibrationChip="true"] {
+    border-radius: 12px;
+    padding: 4px 12px;
+    background: #F5F2EE;
+    color: #6F665D;
+}
+
+QPushButton[calibrationChip="true"][calibrated="true"] {
+    background: #E4EEE4;
+    color: #3F7D3F;
+}
+
+QPushButton {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: none;
+    color: #1F1A15;
+    background: #F5F2EE;
+}
+
+QPushButton:hover {
+    background: #ECE7DE;
+}
+
+QPushButton:pressed {
+    background: #DDD5C7;
+}
+
+QPushButton[primary="true"] {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
+QPushButton[primary="true"]:hover {
+    background: #74492A;
+}
+
+QPushButton[primary="true"]:pressed {
+    background: #432912;
+}
+
+QToolBar {
+    background: #FFFFFF;
+    border-bottom: 1px solid #E5E0D8;
+    padding: 4px;
+    spacing: 6px;
+}
+
+QStatusBar {
+    background: #F5F2EE;
+    color: #6F665D;
+    border-top: 1px solid #E5E0D8;
+}
+
+QLabel#Heading {
+    font-size: 16pt;
+    font-weight: 600;
+}
+
+QLabel#Subheading {
+    font-size: 12pt;
+    color: #6F665D;
+}
+
+QLabel#MetricTag {
+    font-size: 10pt;
+    color: #6F665D;
+}
+
+QTabBar::tab {
+    background: #F5F2EE;
+    color: #6F665D;
+    padding: 6px 12px;
+    border: 1px solid #E5E0D8;
+    border-radius: 8px;
+    margin-left: 4px;
+}
+
+QTabBar::tab:selected {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
+QSplitter::handle {
+    background: #E5E0D8;
+}
+
+QSplitter::handle:horizontal {
+    width: 1px;
+}
+
+QSplitter::handle:vertical {
+    height: 1px;
+}
+
+QPushButton[modeSwitchButton="true"] {
+    border-radius: 0px;
+    padding: 6px 18px;
+    background: #F5F2EE;
+    color: #6F665D;
+}
+
+QPushButton[modeSwitchButton="true"][segment="first"] {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+}
+
+QPushButton[modeSwitchButton="true"][segment="last"] {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+QPushButton[modeSwitchButton="true"][active="true"] {
+    background: #5C3A1E;
+    color: #FFFFFF;
+}
+
+QFrame[shotChip="true"] {
+    background: #FFFFFF;
+    border: 1px solid #E5E0D8;
+    border-radius: 10px;
+}
+
+QFrame[shotChip="true"][state="analyzing"] {
+    border: 1px solid #5C3A1E;
+}
+
+QFrame[shotChip="true"][state="error"] {
+    background: #FBEDEB;
+    border: 1px solid #9E3B2C;
+}
+
+QFrame[shotChip="true"][state="discarded"] {
+    background: #F5F2EE;
+    border: 1px solid #E5E0D8;
+}
+
+QFrame[shotChip="true"][excluded="true"] {
+    background: #F5F2EE;
+}
+
+QFrame[grindPrompt="true"] {
+    background: #FFFFFF;
+    border: 1px solid #5C3A1E;
+    border-radius: 10px;
+}
+
+QLabel#DropHint {
+    font-size: 10pt;
+    color: #6F665D;
+}
+
+QLabel#MetricTag[hit="true"] {
+    color: #3F7D3F;
+    font-weight: 600;
+}
+
+QLabel#MetricTag[hit="false"] {
+    color: #9E3B2C;
+    font-weight: 600;
+}
+
+QScrollBar:vertical {
+    width: 10px;
+    background: transparent;
+}
+
+QScrollBar::handle:vertical {
+    background: #C9C2B7;
+    border-radius: 5px;
+    min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #B6AE9F;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    height: 0;
+    width: 0;
+}

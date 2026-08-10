@@ -3522,3 +3522,38 @@ for series palette.
 
 ### Plan Tracking
 - Brainstorming checklist tasks 1-7 complete; task 8 (user spec review) pending.
+
+[2026-08-10 16:40] - Cross-session compare overlay: implementation plan written
+
+### Context
+Spec approved by user. writing-plans skill run.
+
+### Actions Taken
+- Wrote + committed plan: docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md.
+  6 TDD tasks: (1) theme.SERIES + pure helpers, (2) compare chart widgets, (3) ComparePane,
+  (4) sidebar multi-select, (5) LibraryView wiring + integration tests, (6) verification +
+  backlog bookkeeping.
+- Pre-plan verification: grepped _current_changed/select_node consumers — only sidebar itself
+  owns _current_changed; all external callers go through setCurrentIndex (ClearAndSelect), so
+  centralizing emission on selectionChanged is safe.
+- Self-review fixes: PSD inclusion rule matched to spec (not-excluded + valid psd_json, no
+  d50 gate — mirrors SessionPsdChart); _render_compare sketch rewritten as real (info, runs)
+  code.
+
+### Decisions
+- _current_changed removed outright (not suppressed): one emission path via selectionChanged
+  avoids double renders; keyboard/programmatic selection still flows through it.
+- New test files test_compare_charts.py / test_compare_pane.py; sidebar + library tests
+  appended to existing files (additions only, no edits to existing tests expected).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed (plan); implementation not started
+
+### Next Steps
+- Execute plan (subagent-driven or inline, user's choice).
+
+### Plan Tracking
+- Brainstorming checklist complete (tasks 1-8); plan file is the active plan.

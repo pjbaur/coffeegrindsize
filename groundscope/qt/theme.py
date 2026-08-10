@@ -18,6 +18,11 @@ BORDER = "#E5E0D8"
 SUCCESS = "#3F7D3F"
 WARNING = "#B57F1A"
 DANGER = "#9E3B2C"
+#: Categorical series palette for multi-session charts (compare overlay). Validated with the
+#: dataviz palette validator on the white card surface: CVD-safe adjacent pairs, fixed slot
+#: order, never cycled. Aqua/yellow sit below 3:1 contrast on white — any chart using them
+#: must pair color with a legend + table (see the compare pane).
+SERIES = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100")
 
 _QSS_PATH = Path(__file__).resolve().parents[2] / "resources" / "styles" / "groundscope.qss"
 

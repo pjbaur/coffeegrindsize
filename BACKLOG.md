@@ -19,7 +19,7 @@ the Session Cockpit redesign shipped.
 2. Design spec: `docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`.
    Implementation plan (executed): `docs/superpowers/plans/2026-07-22-session-cockpit.md`.
 3. Verify baseline before changing anything:
-   `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → expect 360 passed.
+   `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → expect 374 passed.
 
 ## Outstanding items
 

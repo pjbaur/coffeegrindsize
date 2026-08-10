@@ -1,6 +1,6 @@
 # Burr-Wear Drift Chart Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Replace the burr-set pane's drift-chart stub with a real chart: D50 at comparable grind settings across the burr set's sessions.
 
@@ -32,7 +32,7 @@ Spec: `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md` — re
 - Consumes: nothing from other tasks.
 - Produces: `drift_series(sessions: Any, runs_by_session: dict[int, Any] | None) -> list[tuple[str, list[tuple[int, float]]]]` — list of `(label, points)` where `points` are `(session_x, median_d50)` sorted by x. Sessions are duck-typed (`id`, `started_at`); runs are duck-typed (`grind_setting`, `d50_um`, `excluded`). Task 2's widget and Task 3's tests call exactly this.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/qt/test_drift_chart.py`:
 
@@ -152,12 +152,12 @@ def test_missing_sessions_and_runs_are_fine():
     assert drift_series([_session(1, datetime(2026, 7, 10))], {}) == []
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_drift_chart.py -q`
 Expected: collection error — `ModuleNotFoundError: No module named 'groundscope.qt.widgets.drift_chart'`
 
-- [ ] **Step 3: Write the implementation**
+- [x] **Step 3: Write the implementation**
 
 Create `groundscope/qt/widgets/drift_chart.py`:
 
@@ -235,12 +235,12 @@ def drift_series(
 __all__ = ["drift_series"]
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_drift_chart.py -q`
 Expected: **9 passed**
 
-- [ ] **Step 5: Lint, format, commit**
+- [x] **Step 5: Lint, format, commit**
 
 ```bash
 uv run --extra dev ruff format groundscope/qt/widgets/drift_chart.py tests/qt/test_drift_chart.py
@@ -268,7 +268,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: `drift_series` from Task 1 (signature above).
 - Produces: `class DriftChart(QFrame)` with `set_sessions(sessions: Any, runs_by_session: dict[int, Any] | None) -> None` and attribute `_figure` (matplotlib `Figure`, inspected by tests). Task 3's pane instantiates `DriftChart()` and calls `set_sessions`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/qt/test_drift_chart.py` (and add `DriftChart` to the existing import line so it reads `from groundscope.qt.widgets.drift_chart import DriftChart, drift_series`):
 
@@ -316,12 +316,12 @@ def test_widget_draws_one_line_per_comparable_setting(qtbot):
     assert ax.get_ylabel() == "D50 (µm)"
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_drift_chart.py -q`
 Expected: collection error — `ImportError: cannot import name 'DriftChart'`
 
-- [ ] **Step 3: Write the widget**
+- [x] **Step 3: Write the widget**
 
 In `groundscope/qt/widgets/drift_chart.py`, extend the imports (below the existing `from typing import Any`):
 
@@ -399,12 +399,12 @@ __all__ = ["DriftChart", "drift_series"]
 
 (Remove the earlier `__all__ = ["drift_series"]` line from Task 1 — `__all__` is defined once, at the end.)
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_drift_chart.py -q`
 Expected: **12 passed**
 
-- [ ] **Step 5: Lint, format, commit**
+- [x] **Step 5: Lint, format, commit**
 
 ```bash
 uv run --extra dev ruff format groundscope/qt/widgets/drift_chart.py tests/qt/test_drift_chart.py
@@ -434,7 +434,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: `DriftChart` / `set_sessions(sessions, runs_by_session)` from Task 2.
 - Produces: `BurrSetDetailPane.set_burr_set(burr_set: Any, sessions: Any, runs_by_session: dict[int, Any] | None = None) -> None` (replaces the `run_counts` parameter) and pane attribute `drift_chart: DriftChart`. `_DRIFT_NOTICE` and `drift_notice` are gone.
 
-- [ ] **Step 1: Update the existing library test to the new behavior (failing first)**
+- [x] **Step 1: Update the existing library test to the new behavior (failing first)**
 
 In `tests/qt/test_library.py`, replace the whole test `test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart` (lines 219-231) with:
 
@@ -458,7 +458,7 @@ def test_selecting_a_burr_set_shows_its_sessions_and_drift_chart(window, seeded)
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["6.0"]
 ```
 
-- [ ] **Step 2: Log the test change**
+- [x] **Step 2: Log the test change**
 
 Append to `.claude/test-change-log.md`:
 
@@ -496,12 +496,12 @@ Append to `.claude/test-change-log.md`:
 - None.
 ```
 
-- [ ] **Step 3: Run the test to verify it fails**
+- [x] **Step 3: Run the test to verify it fails**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest "tests/qt/test_library.py::test_selecting_a_burr_set_shows_its_sessions_and_drift_chart" -q`
 Expected: FAIL — `AttributeError: 'BurrSetDetailPane' object has no attribute 'drift_chart'`
 
-- [ ] **Step 4: Rewrite the pane**
+- [x] **Step 4: Rewrite the pane**
 
 In `groundscope/qt/library/burr_set_pane.py`:
 
@@ -571,7 +571,7 @@ Replace `set_burr_set` entirely with:
         self.drift_chart.set_sessions(rows, runs_map)
 ```
 
-- [ ] **Step 5: Feed runs through `library_view`**
+- [x] **Step 5: Feed runs through `library_view`**
 
 In `groundscope/qt/library_view.py`, replace `_render_burr_set` (lines 256-271) with:
 
@@ -600,12 +600,12 @@ In `groundscope/qt/library_view.py`, replace `_render_burr_set` (lines 256-271) 
 
 (`loaded_run_from_model` is already imported at the top of `library_view.py` — `_render_session` uses it.)
 
-- [ ] **Step 6: Run the full suite**
+- [x] **Step 6: Run the full suite**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q`
 Expected: **372 passed** (360 baseline + 12 from Tasks 1-2), 0 failures. The edited library test passes; nothing else regresses.
 
-- [ ] **Step 7: Lint, format, commit**
+- [x] **Step 7: Lint, format, commit**
 
 ```bash
 uv run --extra dev ruff format groundscope/qt/library/burr_set_pane.py groundscope/qt/library_view.py tests/qt/test_library.py
@@ -633,7 +633,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: Tasks 1-3 committed.
 - Produces: nothing for later tasks (this is the last one).
 
-- [ ] **Step 1: Full verification pass**
+- [x] **Step 1: Full verification pass**
 
 ```bash
 QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q     # expect 372 passed
@@ -644,7 +644,7 @@ uv run python -c "from groundscope.qt.app import main"     # imports
 
 If the intermittent `FigureCanvasQTAgg already deleted` teardown message appears, note it in the work-log (known issue, `BACKLOG.md` "Minor / hygiene") — it is not a failure.
 
-- [ ] **Step 2: Mark the backlog item shipped**
+- [x] **Step 2: Mark the backlog item shipped**
 
 In `BACKLOG.md`, replace the item-1 heading line:
 
@@ -667,7 +667,7 @@ Done: spec `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`, 
 in `burr_set_pane.py`. Original item text kept below for context.
 ```
 
-- [ ] **Step 3: Append the work-log entry**
+- [x] **Step 3: Append the work-log entry**
 
 Append to `.claude/work-log.md`, filling in the real current time and actual suite result:
 
@@ -707,7 +707,7 @@ Executed docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md (all 4 tasks
 - docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md — Tasks 1-4 all checked off.
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BACKLOG.md .claude/work-log.md

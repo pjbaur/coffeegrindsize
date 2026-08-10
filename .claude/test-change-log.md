@@ -1213,7 +1213,7 @@ being dropped.
 ### Follow-up Required
 - None.
 
-[2026-08-10 00:00] - Test Change: test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart
+[2026-08-10 14:47] - Test Change: test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart
 
 ### Original Behavior
 - Asserted the burr-set pane shows the `_DRIFT_NOTICE` placeholder ("not available yet"),

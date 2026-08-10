@@ -23,7 +23,12 @@ the Session Cockpit redesign shipped.
 
 ## Outstanding items
 
-### 1. Burr-wear drift chart (recommended next — highest user value)
+### 1. Burr-wear drift chart — SHIPPED 2026-08-10
+
+Done: spec `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`, plan
+`docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md`. `DriftChart` widget +
+`drift_series` aggregation in `groundscope/qt/widgets/drift_chart.py`; stub label replaced
+in `burr_set_pane.py`. Original item text kept below for context.
 
 Long-term chart on the burr-set detail pane: D50 at comparable grind settings across sessions,
 making burr wear visible over time.

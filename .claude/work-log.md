@@ -3356,3 +3356,36 @@ session.
 ### Next Steps
 - Pick an item from `BACKLOG.md`; recommended: burr-wear drift chart (highest user value, no
   schema change).
+
+---
+
+[2026-08-10 14:51] - Burr-wear drift chart: implemented and shipped
+
+### Context
+Executed docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md (all 4 tasks), per the
+2026-08-10 design spec.
+
+### Actions Taken
+- Task 1: `drift_series` aggregation + 9 unit tests (`groundscope/qt/widgets/drift_chart.py`,
+  `tests/qt/test_drift_chart.py`).
+- Task 2: `DriftChart` widget + 3 offscreen widget tests (same files).
+- Task 3: pane wiring — `burr_set_pane.py` stub label → chart, `set_burr_set` takes
+  `runs_by_session`; `library_view._render_burr_set` snapshots runs via
+  `loaded_run_from_model`; `tests/qt/test_library.py` burr-set test updated (logged in
+  `.claude/test-change-log.md`).
+- Task 4: full verification; `BACKLOG.md` item 1 marked shipped.
+
+### Decisions
+- Plan's documented 360-test baseline was stale — actual baseline 362; final suite 374 (362 + 12 new), all green.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: cross-session compare overlay (BACKLOG.md item 2).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md — Tasks 1-4 all checked off.

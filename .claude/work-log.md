@@ -3321,3 +3321,38 @@ docs. No version bump / tag — that happens only after the final whole-branch r
   deleted` teardown message across all 3 runs; `ruff check .` clean; `ruff format --check` clean
   on every touched Python file; `python -c "from groundscope.qt.app import main"` imports;
   `git diff -- groundscope/analysis groundscope/core` empty (core untouched).
+
+---
+
+[2026-08-10 00:00] - Post-release housekeeping + backlog handoff
+
+### Context
+Session Cockpit redesign shipped (v3.0.0 tagged, PR #2 merged, CI green). User asked: commit
+housekeeping, then write all outstanding issues to a file usable to continue work in a new
+session.
+
+### Actions Taken
+- Deleted stale `CLAUDE_GROUNDSCOPE.md` (untracked, outdated pre-cockpit copy of `CLAUDE.md`;
+  verified content was superseded before deleting).
+- Added `CoffeeGrindSize*.png` to `.gitignore` — local sample shot stays on disk, out of git.
+  Verified the file is referenced nowhere in code/docs first.
+- Created `BACKLOG.md` (repo root): status snapshot, resume protocol, and the four deferred
+  V1 items (burr-wear drift chart with stub location in
+  `groundscope/qt/library/burr_set_pane.py`, cross-session compare, macOS packaging,
+  Continuity Camera/clipboard), plus minor hygiene notes (historical prose mentions,
+  intermittent FigureCanvasQTAgg teardown message).
+
+### Decisions
+- Gitignored the PNG rather than deleting (user's file, not mine to destroy) or committing it
+  (binary sample doesn't belong in the repo).
+- Backlog lives at repo root as `BACKLOG.md` for discoverability in a fresh session.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Pick an item from `BACKLOG.md`; recommended: burr-wear drift chart (highest user value, no
+  schema change).

@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QModelIndex, QPoint, Qt, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QFrame,
@@ -30,6 +30,8 @@ NODE_GRINDER = "grinder"
 NODE_BURR_SET = "burr_set"
 NODE_SESSION = "session"
 NODE_RUN = "run"
+
+_COMPARE_CAP = 4
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,11 @@ class Sidebar(QFrame):
     delete_requested = Signal(str, int)
     favorite_toggle_requested = Signal(int)
     context_menu_requested = Signal(str, int, QPoint)
+    #: ≥ 2 session nodes selected (Cmd/Ctrl+click): their ids, in click order (spec
+    #: 2026-08-10-cross-session-compare-overlay-design.md).
+    compare_requested = Signal(list)
+    #: A selection tried to push the compare past 4 sessions; the excess was deselected.
+    compare_limit_hit = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -88,14 +95,16 @@ class Sidebar(QFrame):
         self.tree.setEditTriggers(QTreeView.EditTrigger.NoEditTriggers)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.setSelectionBehavior(QTreeView.SelectionBehavior.SelectRows)
-        self.tree.setSelectionMode(QTreeView.SelectionMode.SingleSelection)
+        self.tree.setSelectionMode(QTreeView.SelectionMode.ExtendedSelection)
         self.tree.customContextMenuRequested.connect(self._show_context_menu)
         self.tree.doubleClicked.connect(self._activate_index)
         layout.addWidget(self.tree, 1)
 
         self.model = QStandardItemModel(self.tree)
         self.tree.setModel(self.model)
-        self.tree.selectionModel().currentChanged.connect(self._current_changed)
+        self._compare_order: list[int] = []
+        self._trimming_selection = False
+        self.tree.selectionModel().selectionChanged.connect(self._selection_changed)
         self._reset_model()
 
     def clear_collections(self) -> None:
@@ -169,8 +178,57 @@ class Sidebar(QFrame):
         item.setEditable(False)
         return item
 
-    def _current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
-        node = self._node_from_index(current)
+    def _selection_changed(self, selected: QItemSelection, _deselected: QItemSelection) -> None:
+        """Single emission path for the tree: a compare when ≥ 2 sessions are selected, the
+        familiar per-kind single-node signal otherwise.
+
+        ``_current_changed`` used to drive the panes; every route into selection —  clicks,
+        keyboard, ``select_node``/``setCurrentIndex`` (``ClearAndSelect``) — also changes the
+        selection, so handling only ``selectionChanged`` keeps one emission per user action
+        instead of two.
+        """
+        if self._trimming_selection:
+            return
+        selection_model = self.tree.selectionModel()
+        selected_session_ids = {
+            int(index.data(NODE_ID_ROLE))
+            for index in selection_model.selectedIndexes()
+            if index.data(NODE_KIND_ROLE) == NODE_SESSION and index.data(NODE_ID_ROLE) is not None
+        }
+        self._compare_order = [sid for sid in self._compare_order if sid in selected_session_ids]
+
+        newcomers = [
+            index
+            for index in selected.indexes()
+            if index.data(NODE_KIND_ROLE) == NODE_SESSION
+            and index.data(NODE_ID_ROLE) is not None
+            and int(index.data(NODE_ID_ROLE)) not in self._compare_order
+        ]
+        over_cap = []
+        for index in newcomers:
+            if len(self._compare_order) < _COMPARE_CAP:
+                self._compare_order.append(int(index.data(NODE_ID_ROLE)))
+            else:
+                over_cap.append(index)
+        if over_cap:
+            # Deselecting re-enters this handler; the guard keeps the trim from recursing.
+            self._trimming_selection = True
+            try:
+                for index in over_cap:
+                    selection_model.select(index, QItemSelectionModel.SelectionFlag.Deselect)
+            finally:
+                self._trimming_selection = False
+            self.compare_limit_hit.emit()
+
+        if len(self._compare_order) >= 2:
+            self.compare_requested.emit(list(self._compare_order))
+            return
+
+        indexes = selection_model.selectedIndexes()
+        target = indexes[0] if len(indexes) == 1 else self.tree.currentIndex()
+        self._emit_node(self._node_from_index(target))
+
+    def _emit_node(self, node: SidebarNode | None) -> None:
         if node is None:
             return
         if node.kind == NODE_ALL_SAMPLES:

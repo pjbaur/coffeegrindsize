@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PIL import Image
+from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtWidgets import QInputDialog, QLabel, QPushButton, QToolButton
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -504,3 +505,97 @@ def test_removed_affordances_are_gone(qtbot):
     assert not hasattr(sidebar, "new_analysis_requested")
     assert not hasattr(sidebar, "image_dropped")
     assert not hasattr(sidebar, "advanced_settings_changed")
+
+
+# ---------------------------------------------------------------------------
+# Cross-session compare: multi-select (spec 2026-08-10 compare overlay)
+# ---------------------------------------------------------------------------
+def _compare_tree(qtbot, n_sessions: int) -> Sidebar:
+    sidebar = Sidebar()
+    qtbot.addWidget(sidebar)
+    sessions = [
+        _session_ns(100 + i, started_at=datetime(2026, 7, 10 + i), runs=[_run_ns(200 + i, session_id=100 + i)])
+        for i in range(n_sessions)
+    ]
+    burr_set = _burr_set_ns(9, sessions=sessions)
+    grinder = _grinder_ns(3, burr_sets=[burr_set])
+    sidebar.set_collections([grinder])
+    return sidebar
+
+
+def _session_index(sidebar: Sidebar, row: int):
+    return _burr_item(sidebar).child(row).index()
+
+
+def test_cmd_clicking_two_sessions_emits_compare_requested_in_click_order(qtbot):
+    sidebar = _compare_tree(qtbot, 3)
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 1))  # click 101 first
+    with qtbot.waitSignal(sidebar.compare_requested) as blocker:
+        sidebar.tree.selectionModel().select(_session_index(sidebar, 0), QItemSelectionModel.SelectionFlag.Select)
+    assert blocker.args == [[101, 100]]
+
+
+def test_a_third_session_extends_the_compare(qtbot):
+    sidebar = _compare_tree(qtbot, 3)
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 0))
+    sidebar.tree.selectionModel().select(_session_index(sidebar, 1), QItemSelectionModel.SelectionFlag.Select)
+    with qtbot.waitSignal(sidebar.compare_requested) as blocker:
+        sidebar.tree.selectionModel().select(_session_index(sidebar, 2), QItemSelectionModel.SelectionFlag.Select)
+    assert blocker.args == [[100, 101, 102]]
+
+
+def test_a_fifth_session_is_refused_and_reports_the_cap(qtbot):
+    sidebar = _compare_tree(qtbot, 5)
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 0))
+    model = sidebar.tree.selectionModel()
+    for row in range(1, 4):
+        model.select(_session_index(sidebar, row), QItemSelectionModel.SelectionFlag.Select)
+    with qtbot.waitSignal(sidebar.compare_limit_hit):
+        model.select(_session_index(sidebar, 4), QItemSelectionModel.SelectionFlag.Select)
+    selected_sessions = [
+        index for index in model.selectedIndexes() if index.data(NODE_KIND_ROLE) == NODE_SESSION
+    ]
+    assert len(selected_sessions) == 4
+    assert not model.isSelected(_session_index(sidebar, 4))
+
+
+def test_non_session_nodes_do_not_join_the_compare(qtbot):
+    sidebar = _compare_tree(qtbot, 2)
+    run_index = _burr_item(sidebar).child(0).child(0).index()  # run 200 under session 100
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 0))
+    sidebar.tree.selectionModel().select(_session_index(sidebar, 1), QItemSelectionModel.SelectionFlag.Select)
+    with qtbot.waitSignal(sidebar.compare_requested) as blocker:
+        sidebar.tree.selectionModel().select(run_index, QItemSelectionModel.SelectionFlag.Select)
+    assert blocker.args == [[100, 101]]
+
+
+def test_deselecting_down_to_one_session_emits_its_single_node_signal(qtbot):
+    sidebar = _compare_tree(qtbot, 2)
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 0))
+    sidebar.tree.selectionModel().select(_session_index(sidebar, 1), QItemSelectionModel.SelectionFlag.Select)
+    with qtbot.waitSignal(sidebar.session_selected) as blocker:
+        sidebar.tree.selectionModel().select(_session_index(sidebar, 0), QItemSelectionModel.SelectionFlag.Deselect)
+    assert blocker.args == [101]
+
+
+def test_a_plain_click_after_a_compare_collapses_to_single_selection(qtbot):
+    sidebar = _compare_tree(qtbot, 3)
+    sidebar.tree.setCurrentIndex(_session_index(sidebar, 0))
+    sidebar.tree.selectionModel().select(_session_index(sidebar, 1), QItemSelectionModel.SelectionFlag.Select)
+    with qtbot.waitSignal(sidebar.session_selected) as blocker:
+        sidebar.tree.setCurrentIndex(_session_index(sidebar, 2))  # setCurrentIndex is ClearAndSelect
+    assert blocker.args == [102]
+    selected = sidebar.tree.selectionModel().selectedIndexes()
+    assert len(selected) == 1
+
+
+def test_single_selection_signals_still_flow_for_every_node_kind(qtbot):
+    sidebar = _compare_tree(qtbot, 2)
+    with qtbot.waitSignal(sidebar.burr_set_selected) as blocker:
+        sidebar.tree.setCurrentIndex(_burr_item(sidebar).index())
+    assert blocker.args == [9]
+    with qtbot.waitSignal(sidebar.grinder_selected) as blocker:
+        sidebar.tree.setCurrentIndex(sidebar.model.item(2).index())
+    assert blocker.args == [3]
+    with qtbot.waitSignal(sidebar.all_samples_requested):
+        sidebar.select_all_samples()

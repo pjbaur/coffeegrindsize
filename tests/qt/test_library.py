@@ -216,7 +216,7 @@ def test_selecting_a_session_shows_the_session_pane(window, seeded):
     assert "21.4 px/mm" in library.session_pane.summary_label.text()
 
 
-def test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart(window, seeded):
+def test_selecting_a_burr_set_shows_its_sessions_and_drift_chart(window, seeded):
     library = window.library_view
     library.sidebar.burr_set_selected.emit(seeded["burr_set_id"])
 
@@ -226,9 +226,13 @@ def test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart(window
     assert library.burr_set_pane.session_table.item(0, 1).text() == "Ethiopia"
     assert library.burr_set_pane.session_table.item(1, 1).text() == "Kenya"
     assert library.burr_set_pane.session_table.item(0, 3).text() == "3"  # incl. the excluded run
-    # Spec's "Out of Scope (V1)" withdraws the drift chart; the pane says so rather than
-    # drawing an axis nothing computed.
-    assert "not available yet" in library.burr_set_pane.drift_notice.text()
+    # Drift chart (2026-08-10 spec): "6.0" appears in both sessions → one line, oldest → newest.
+    # "8.0" is single-session, "9.0" is excluded, and the legacy run has no session — all dropped.
+    ax = library.burr_set_pane.drift_chart._figure.axes[0]
+    assert len(ax.lines) == 1
+    assert list(ax.lines[0].get_xdata()) == [1, 2]
+    assert list(ax.lines[0].get_ydata()) == [520.0, 410.0]
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["6.0"]
 
 
 def test_selecting_a_grinder_shows_a_flat_run_table(window, seeded):

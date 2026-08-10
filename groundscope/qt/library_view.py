@@ -260,14 +260,17 @@ class LibraryView(QWidget):
                 self._show_placeholder()
                 return
             sessions = repository.list_sessions(db, burr_set_id)
-            # One count query per session: a burr set holds a handful of sessions, and reading
-            # ``session.runs`` instead would lazy-load a relationship off a row that is about to
-            # be detached.
-            counts = {
-                int(session.id): len(repository.session_runs(db, session.id, include_excluded=True))
+            # One query per session: a burr set holds a handful of sessions, and reading
+            # ``session.runs`` instead would lazy-load a relationship off a row that is about
+            # to be detached. Rows are snapshotted via ``loaded_run_from_model`` inside the
+            # scope so the pane's table (run counts) and drift chart read plain objects.
+            runs_by_session = {
+                int(session.id): [
+                    loaded_run_from_model(row) for row in repository.session_runs(db, session.id, include_excluded=True)
+                ]
                 for session in sessions
             }
-        self.burr_set_pane.set_burr_set(burr_set, sessions, counts)
+        self.burr_set_pane.set_burr_set(burr_set, sessions, runs_by_session)
         self.detail_stack.setCurrentWidget(self.burr_set_pane)
 
     def _render_grinder(self, grinder_id: int) -> None:

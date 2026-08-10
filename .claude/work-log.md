@@ -3357,6 +3357,72 @@ session.
 - Pick an item from `BACKLOG.md`; recommended: burr-wear drift chart (highest user value, no
   schema change).
 
+
+---
+
+[2026-08-10 00:00] - Burr-wear drift chart: design spec written
+
+### Context
+BACKLOG.md item 1 (burr-wear drift chart). Brainstorming skill run; design settled with user.
+
+### Actions Taken
+- Explored context: `groundscope/qt/library/burr_set_pane.py` (stub `_DRIFT_NOTICE`),
+  `groundscope/qt/widgets/trend_chart.py` (pattern), `groundscope/data/models.py`,
+  `groundscope/qt/library_view.py::_render_burr_set`.
+- User settled design questions: exact-string setting grouping (strip+casefold), per-session
+  median D50 point, session-order x-axis (not calendar time), legacy runs excluded, all
+  groups with ≥2 sessions drawn, approach A (new DriftChart widget).
+- Wrote + committed spec: `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`
+  (commit 93d5d8c8). Self-review fixed one ambiguity (legend label first-seen order).
+
+### Decisions
+- Session order over calendar time for x-axis (user choice; usage proxy for wear).
+- `set_burr_set` signature: `runs_by_session` replaces `run_counts`; counts via len().
+  Pane test edits will be logged in test-change-log as requirement change.
+- No target band on burr-set chart (targets are per-session).
+
+### Issues / Blockers
+- None.
+
+### Status
+- 🔄 In Progress (spec awaiting user review; implementation plan not yet written)
+
+### Next Steps
+- User reviews spec → invoke superpowers:writing-plans for implementation plan.
+
+### Plan Tracking
+- Brainstorming checklist tasks 1-6 complete; task 7 (user spec review) pending.
+
+---
+
+[2026-08-10 00:00] - Burr-wear drift chart: implementation plan written
+
+### Context
+Spec approved by user. writing-plans skill run.
+
+### Actions Taken
+- Wrote + committed plan: `docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md`
+  (commit 9db02773). 4 TDD tasks: aggregation helpers, DriftChart widget, pane/library_view
+  wiring (logged test edit), final verification + backlog bookkeeping.
+- Self-review: replaced described work-log step with literal template; spec coverage and
+  type consistency checked.
+
+### Decisions
+- Runs snapshotted via `loaded_run_from_model` inside DB scope (its docstring mandates this
+  for many-run queries) rather than passing detached ORM rows.
+- Expected suite after implementation: 372 (360 baseline + 12 new).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed (plan); implementation not started
+
+### Next Steps
+- Execute plan (subagent-driven or inline, user's choice).
+
+### Plan Tracking
+- Brainstorming checklist complete (tasks 1-8); plan file is the active plan.
 ---
 
 [2026-08-10 14:51] - Burr-wear drift chart: implemented and shipped
@@ -3389,3 +3455,33 @@ Executed docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md (all 4 tasks
 
 ### Plan Tracking
 - docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md — Tasks 1-4 all checked off.
+
+---
+
+[2026-08-10 15:29] - Burr-wear drift chart: final review, merge to main
+
+### Context
+Post-implementation wrap-up for the drift chart (SDD execution finished at commit 3c8e3ca1).
+
+### Actions Taken
+- Final whole-branch review (verdict: "With fixes" — no code defects; two doc fixes required).
+- Fix wave commit 4b18d49b: plan checkboxes checked, BACKLOG resume baseline 360→374,
+  test-change-log timestamp stamped. Scoped re-review: all findings ADDRESSED.
+- Full suite re-run in worktree and again on merged main: 374 passed both times.
+- Fast-forward merged worktree-burr-wear-drift-chart into main (9db02773..4b18d49b).
+- Restored two work-log entries (spec written, plan written) that were uncommitted in the
+  main checkout when the branch forked; inserted in chronological position.
+
+### Decisions
+- Parked (cosmetic, no action): plan intro legend line reads "- [x]"; BACKLOG line 11
+  historical "360 passing" sentence describes pre-branch state.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: cross-session compare overlay (BACKLOG.md item 2).
+- main is 8 commits ahead of origin/master — push/PR when desired.

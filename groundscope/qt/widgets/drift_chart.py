@@ -20,6 +20,16 @@ import statistics
 from datetime import datetime
 from typing import Any
 
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
+from PySide6.QtWidgets import QFrame, QVBoxLayout
+
+from groundscope.qt import theme
+
+_EMPTY_NO_SESSIONS = "No sessions yet."
+_EMPTY_NO_REPEATS = "No setting used in 2+ sessions yet — drift needs repeat settings."
+
 
 def _finite(value: Any) -> bool:
     return value is not None and math.isfinite(value)
@@ -66,4 +76,54 @@ def drift_series(sessions: Any, runs_by_session: dict[int, Any] | None) -> list[
     ]
 
 
-__all__ = ["drift_series"]
+class DriftChart(QFrame):
+    """D50 at comparable settings across sessions — burr wear over a burr set's life.
+
+    One line per setting group (matplotlib's default color cycle distinguishes them; a
+    single accent color cannot), legend labelled with the raw setting string. No target
+    band: targets are per-session, and this chart spans many sessions.
+    """
+
+    def __init__(self, parent=None) -> None:  # noqa: ANN001
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self._figure = Figure(figsize=(5.0, 3.2), dpi=120, facecolor=theme.BG_CARD)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self.canvas = FigureCanvasQTAgg(self._figure)
+        layout.addWidget(self.canvas, 1)
+        self._show_empty(_EMPTY_NO_SESSIONS)
+
+    def set_sessions(self, sessions: Any, runs_by_session: dict[int, Any] | None) -> None:
+        rows = list(sessions or [])
+        if not rows:
+            self._show_empty(_EMPTY_NO_SESSIONS)
+            return
+        series = drift_series(rows, runs_by_session)
+        if not series:
+            self._show_empty(_EMPTY_NO_REPEATS)
+            return
+
+        self._figure.clear()
+        ax = self._figure.add_subplot(111)
+        for label, points in series:
+            xs = [x for x, _y in points]
+            ys = [y for _x, y in points]
+            ax.plot(xs, ys, marker="o", linewidth=1.5, label=label)
+        ax.set_xlabel("Session (order)")
+        ax.set_ylabel("D50 (µm)")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.legend()
+        self._figure.tight_layout()
+        self.canvas.draw_idle()
+
+    def _show_empty(self, message: str) -> None:
+        self._figure.clear()
+        ax = self._figure.add_subplot(111)
+        ax.set_axis_off()
+        ax.text(0.5, 0.5, message, ha="center", va="center", transform=ax.transAxes, color=theme.TEXT_MUTED)
+        self.canvas.draw_idle()
+
+
+__all__ = ["DriftChart", "drift_series"]

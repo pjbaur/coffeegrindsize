@@ -22,6 +22,8 @@ pytest.importorskip("pytestqt")
 from groundscope.qt import theme
 from groundscope.qt.widgets.compare_charts import (
     CompareGroup,
+    ComparePsdChart,
+    CompareTrendChart,
     assign_series_colors,
     compare_trend_points,
     median_d50,
@@ -169,3 +171,110 @@ def test_a_newcomer_takes_the_lowest_freed_slot():
     before = assign_series_colors([10, 20], {})  # 10 → slot 0, 20 → slot 1
     after = assign_series_colors([20, 30], before)  # 10 left; 30 gets freed slot 0
     assert after == {20: theme.SERIES[1], 30: theme.SERIES[0]}
+
+
+# --- widgets ---------------------------------------------------------------------------------
+
+
+def _axis_text(chart):
+    return chart._figure.axes[0].texts[0].get_text()
+
+
+def test_psd_widget_empty_state(qtbot):
+    chart = ComparePsdChart()
+    qtbot.addWidget(chart)
+    chart.set_groups([])
+    assert _axis_text(chart) == "No distribution data in the selected sessions."
+    assert sum(len(ax.lines) for ax in chart._figure.axes) == 0
+
+
+def test_psd_widget_draws_every_run_curve_in_its_group_color(qtbot):
+    chart = ComparePsdChart()
+    qtbot.addWidget(chart)
+    groups = [
+        _group(
+            session_id=1,
+            label="A",
+            color="#2A78D6",
+            runs=[_run(id=1, psd_json=dict(_PSD)), _run(id=2, psd_json=dict(_PSD))],
+        ),
+        _group(session_id=2, label="B", color="#EB6834", runs=[_run(id=3, psd_json=dict(_PSD))]),
+    ]
+    chart.set_groups(groups)
+    ax = chart._figure.axes[0]
+    assert len(ax.lines) == 3  # legend uses proxy handles, not plotted lines
+    assert [line.get_color() for line in ax.lines] == ["#2A78D6", "#2A78D6", "#EB6834"]
+    assert all(line.get_alpha() == 0.55 for line in ax.lines)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["A", "B"]
+    assert ax.get_xscale() == "log"
+    assert ax.get_xlabel() == "Particle Diameter (µm)"
+    assert ax.get_ylabel() == "Fraction of Total Mass"
+
+
+def test_psd_widget_skips_excluded_and_curveless_runs_but_keeps_the_legend_row(qtbot):
+    chart = ComparePsdChart()
+    qtbot.addWidget(chart)
+    groups = [
+        _group(session_id=1, label="A", color="#2A78D6", runs=[_run(id=1, psd_json=dict(_PSD))]),
+        _group(
+            session_id=2,
+            label="B",
+            color="#EB6834",
+            runs=[_run(id=2, psd_json=None), _run(id=3, psd_json=dict(_PSD), excluded=True)],
+        ),
+    ]
+    chart.set_groups(groups)
+    ax = chart._figure.axes[0]
+    assert len(ax.lines) == 1  # B contributes no curves...
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["A", "B"]  # ...but stays identified
+
+
+def test_psd_widget_empty_when_no_group_has_a_curve(qtbot):
+    chart = ComparePsdChart()
+    qtbot.addWidget(chart)
+    chart.set_groups([_group(runs=[_run(id=1, psd_json=None)])])
+    assert _axis_text(chart) == "No distribution data in the selected sessions."
+
+
+def test_trend_widget_empty_state(qtbot):
+    chart = CompareTrendChart()
+    qtbot.addWidget(chart)
+    chart.set_groups([_group(runs=[])])
+    assert _axis_text(chart) == "No shots to compare."
+    assert sum(len(ax.lines) for ax in chart._figure.axes) == 0
+
+
+def test_trend_widget_draws_one_line_per_group_with_points(qtbot):
+    chart = CompareTrendChart()
+    qtbot.addWidget(chart)
+    groups = [
+        _group(
+            session_id=1,
+            label="A",
+            color="#2A78D6",
+            runs=[_run(id=1, grind_setting="8.0", d50_um=600.0), _run(id=2, grind_setting="6.0", d50_um=400.0)],
+        ),
+        _group(session_id=2, label="B", color="#EB6834", runs=[]),
+    ]
+    chart.set_groups(groups)
+    ax = chart._figure.axes[0]
+    assert len(ax.lines) == 1  # the empty group draws no data line
+    assert list(ax.lines[0].get_xdata()) == [6.0, 8.0]
+    assert list(ax.lines[0].get_ydata()) == [400.0, 600.0]
+    assert ax.lines[0].get_color() == "#2A78D6"
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["A", "B"]
+    assert ax.get_xlabel() == "Grind Setting"
+    assert ax.get_ylabel() == "D50 (µm)"
+
+
+def test_trend_widget_falls_back_to_shot_order_when_any_setting_is_unparseable(qtbot):
+    chart = CompareTrendChart()
+    qtbot.addWidget(chart)
+    groups = [
+        _group(session_id=1, label="A", color="#2A78D6", runs=[_run(id=1, grind_setting="6.0", d50_um=400.0)]),
+        _group(session_id=2, label="B", color="#EB6834", runs=[_run(id=2, grind_setting="fine", d50_um=500.0)]),
+    ]
+    chart.set_groups(groups)
+    ax = chart._figure.axes[0]
+    assert ax.get_xlabel() == "Shot (order)"
+    assert [list(line.get_xdata()) for line in ax.lines] == [[1.0], [1.0]]

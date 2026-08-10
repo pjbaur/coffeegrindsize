@@ -22,6 +22,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from PySide6.QtWidgets import QFrame, QVBoxLayout
+
 from groundscope.qt import theme
 
 
@@ -116,8 +121,102 @@ def assign_series_colors(ids: list[int], previous: dict[int, str]) -> dict[int, 
     return colors
 
 
+_EMPTY_PSD = "No distribution data in the selected sessions."
+_EMPTY_TREND = "No shots to compare."
+
+
+class _CompareChartBase(QFrame):
+    """Shared card/figure scaffolding for the two compare charts (the TrendChart pattern)."""
+
+    def __init__(self, parent=None) -> None:  # noqa: ANN001
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self._figure = Figure(figsize=(5.0, 3.2), dpi=120, facecolor=theme.BG_CARD)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self.canvas = FigureCanvasQTAgg(self._figure)
+        layout.addWidget(self.canvas, 1)
+
+    def _show_empty(self, message: str) -> None:
+        self._figure.clear()
+        ax = self._figure.add_subplot(111)
+        ax.set_axis_off()
+        ax.text(0.5, 0.5, message, ha="center", va="center", transform=ax.transAxes, color=theme.TEXT_MUTED)
+        self.canvas.draw_idle()
+
+    @staticmethod
+    def _legend(ax, groups) -> None:  # noqa: ANN001
+        """One full-opacity proxy handle per group, so even a curveless session stays named."""
+        ax.legend(handles=[Line2D([], [], color=group.color, linewidth=2.0, label=group.label) for group in groups])
+
+
+class ComparePsdChart(_CompareChartBase):
+    """Every compared session's PSD curves overlaid, thin and translucent, session-colored."""
+
+    def __init__(self, parent=None) -> None:  # noqa: ANN001
+        super().__init__(parent)
+        self._show_empty(_EMPTY_PSD)
+
+    def set_groups(self, groups: Any) -> None:
+        rows = list(groups or [])
+        curves: list[tuple[str, list[float], list[float]]] = []
+        for group in rows:
+            # Not _included: the PSD overlay keys on psd_json, not d50 — the same inclusion
+            # rule SessionPsdChart applies (spec: "runs without psd_json appear in trend and
+            # summary counts but not the PSD overlay", and vice versa for a d50-less run).
+            for run in group.runs or []:
+                if getattr(run, "excluded", False):
+                    continue
+                centers, mass_frac = psd_curve(getattr(run, "psd_json", None))
+                if centers is not None:
+                    curves.append((group.color, centers, mass_frac))
+        if not curves:
+            self._show_empty(_EMPTY_PSD)
+            return
+
+        self._figure.clear()
+        ax = self._figure.add_subplot(111)
+        for color, centers, mass_frac in curves:
+            ax.plot(centers, mass_frac, color=color, linewidth=1.2, alpha=0.55)
+        self._legend(ax, rows)
+        ax.set_xscale("log")
+        ax.set_xlabel("Particle Diameter (µm)")
+        ax.set_ylabel("Fraction of Total Mass")
+        self._figure.tight_layout()
+        self.canvas.draw_idle()
+
+
+class CompareTrendChart(_CompareChartBase):
+    """Every compared session's D50 line overlaid — no span ribbons, no target bands."""
+
+    def __init__(self, parent=None) -> None:  # noqa: ANN001
+        super().__init__(parent)
+        self._show_empty(_EMPTY_TREND)
+
+    def set_groups(self, groups: Any) -> None:
+        rows = list(groups or [])
+        points, xlabel = compare_trend_points(rows)
+        if not any(points):
+            self._show_empty(_EMPTY_TREND)
+            return
+
+        self._figure.clear()
+        ax = self._figure.add_subplot(111)
+        for group, pts in zip(rows, points):
+            if pts:
+                ax.plot([x for x, _y in pts], [y for _x, y in pts], marker="o", color=group.color, linewidth=1.5)
+        self._legend(ax, rows)
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("D50 (µm)")
+        self._figure.tight_layout()
+        self.canvas.draw_idle()
+
+
 __all__ = [
     "CompareGroup",
+    "ComparePsdChart",
+    "CompareTrendChart",
     "assign_series_colors",
     "compare_trend_points",
     "median_d50",

@@ -3485,3 +3485,40 @@ Post-implementation wrap-up for the drift chart (SDD execution finished at commi
 ### Next Steps
 - Next backlog item: cross-session compare overlay (BACKLOG.md item 2).
 - main is 8 commits ahead of origin/master — push/PR when desired.
+
+[2026-08-10 16:05] - Cross-session compare overlay: design spec written
+
+### Context
+BACKLOG.md item 2. superpowers:brainstorming run (checklist tasks 1-7); dataviz skill loaded
+for series palette.
+
+### Actions Taken
+- Explored: sidebar.py (SingleSelection tree), library_view.py (read-only view / DB-free
+  panes split), trend_chart.py, session_psd_chart.py, session_pane.py, theme.py.
+- User settled: any two sessions comparable (cross-grinder OK); 2-4 sessions; all runs drawn
+  session-colored in PSD overlay; global all-or-nothing trend x-rule; no target bands;
+  approach A (new compare_charts.py widgets + compare_pane.py, existing widgets untouched).
+- Series palette #2A78D6/#EB6834/#1BAF7A/#EDA100 validated via dataviz validator on white
+  (CVD worst-adjacent 9.1, normal 22.9; aqua+yellow <3:1 contrast -> summary table is the
+  relief channel).
+- Wrote spec: docs/superpowers/specs/2026-08-10-cross-session-compare-overlay-design.md.
+- Self-review fixes: cap rule covers multi-newcomer Shift+click ranges; pane entries
+  explicitly built by LibraryView.
+
+### Decisions
+- Color follows session (session_id -> slot dict in LibraryView; lowest free slot; survivors
+  never repaint).
+- Span ribbons dropped on compare trend chart (4 ribbons unreadable; PSD shows spread).
+- New theme.SERIES constant; DriftChart migration to it explicitly out of scope.
+
+### Issues / Blockers
+- None.
+
+### Status
+- 🔄 In Progress (spec awaiting user review; implementation plan not yet written)
+
+### Next Steps
+- User reviews spec -> invoke superpowers:writing-plans.
+
+### Plan Tracking
+- Brainstorming checklist tasks 1-7 complete; task 8 (user spec review) pending.

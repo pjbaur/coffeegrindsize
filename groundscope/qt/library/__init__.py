@@ -6,6 +6,7 @@ these panes be tested against hand-built namespaces and keeps every read in one 
 """
 
 from groundscope.qt.library.burr_set_pane import BurrSetDetailPane
+from groundscope.qt.library.compare_pane import CompareEntry, ComparePane
 from groundscope.qt.library.placeholder_pane import PlaceholderPane
 from groundscope.qt.library.run_pane import RunDetailPane
 from groundscope.qt.library.run_table_pane import RUN_ID_ROLE, SORT_ROLE, RunTablePane
@@ -15,6 +16,8 @@ __all__ = [
     "RUN_ID_ROLE",
     "SORT_ROLE",
     "BurrSetDetailPane",
+    "CompareEntry",
+    "ComparePane",
     "PlaceholderPane",
     "RunDetailPane",
     "RunTablePane",

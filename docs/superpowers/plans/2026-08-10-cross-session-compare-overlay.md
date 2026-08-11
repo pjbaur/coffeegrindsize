@@ -1,6 +1,6 @@
 # Cross-Session Compare Overlay Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Cmd+click 2–4 sessions in the Library tree to see their PSD curves and D50 trends overlaid in one color-coded detail pane.
 
@@ -39,7 +39,7 @@
   - `median_d50(runs) -> float | None`
   - `assign_series_colors(ids: list[int], previous: dict[int, str]) -> dict[int, str]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/qt/test_compare_charts.py`:
 
@@ -217,12 +217,12 @@ def test_a_newcomer_takes_the_lowest_freed_slot():
     assert after == {20: theme.SERIES[1], 30: theme.SERIES[0]}
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_charts.py -q`
 Expected: FAIL at import — `No module named 'groundscope.qt.widgets.compare_charts'` (plus the theme test failing on missing `SERIES` if run selectively).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `groundscope/qt/theme.py`, directly after `DANGER = "#9E3B2C"`:
 
@@ -364,12 +364,12 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_charts.py -q`
 Expected: all Task-1 tests PASS.
 
-- [ ] **Step 5: Full suite + lint, then commit**
+- [x] **Step 5: Full suite + lint, then commit**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` (374 + new all green) and `uv run --extra dev ruff check .`
 
@@ -392,7 +392,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: Task 1's `CompareGroup`, `compare_trend_points`, `psd_curve`, `_included`.
 - Produces (used by Task 3): `ComparePsdChart.set_groups(groups)`, `CompareTrendChart.set_groups(groups)` — both accept a list of `CompareGroup`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/qt/test_compare_charts.py`:
 
@@ -506,12 +506,12 @@ def test_trend_widget_falls_back_to_shot_order_when_any_setting_is_unparseable(q
     assert [list(line.get_xdata()) for line in ax.lines] == [[1.0], [1.0]]
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_charts.py -q`
 Expected: FAIL — `ImportError: cannot import name 'ComparePsdChart'`.
 
-- [ ] **Step 3: Implement the widgets**
+- [x] **Step 3: Implement the widgets**
 
 Append to `groundscope/qt/widgets/compare_charts.py` (extend the existing imports rather than duplicating them):
 
@@ -615,12 +615,12 @@ class CompareTrendChart(_CompareChartBase):
 
 Extend `__all__` with `"ComparePsdChart"` and `"CompareTrendChart"`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_charts.py -q`
 Expected: PASS.
 
-- [ ] **Step 5: Full suite + lint, then commit**
+- [x] **Step 5: Full suite + lint, then commit**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` and `uv run --extra dev ruff check .`
 
@@ -646,7 +646,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
   - `CompareEntry(session_id: int, label: str, color: str, runs: list, grinder_name: str, burr_set_name: str, median_d50_um: float | None, target_text: str)` frozen dataclass
   - `ComparePane.set_sessions(entries: list[CompareEntry])`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/qt/test_compare_pane.py`:
 
@@ -732,12 +732,12 @@ def test_pane_clears_on_empty(qtbot):
     assert sum(len(ax.lines) for ax in pane.psd_chart._figure.axes) == 0
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_pane.py -q`
 Expected: FAIL — `ImportError: cannot import name 'ComparePane'`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Create `groundscope/qt/library/compare_pane.py`:
 
@@ -865,12 +865,12 @@ from groundscope.qt.library.compare_pane import CompareEntry, ComparePane
 
 (keep `__all__` alphabetized: `"CompareEntry"`, `"ComparePane"` slot in after `"BurrSetDetailPane"`).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_compare_pane.py -q`
 Expected: PASS.
 
-- [ ] **Step 5: Full suite + lint, then commit**
+- [x] **Step 5: Full suite + lint, then commit**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` and `uv run --extra dev ruff check .`
 
@@ -895,7 +895,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 **Behavior being built (spec "Sidebar multi-select"):** `ExtendedSelection`; selection logic centralized on `selectionChanged`; ≥2 selected session nodes → `compare_requested`; <2 → the existing per-kind single-node emission (for the lone selected node if exactly one node is selected, else for the current node); non-session nodes never count toward a compare; a selection change that would push the compare past 4 sessions deselects the newcomers beyond the fourth and fires `compare_limit_hit` once. `_current_changed` is **removed** — every caller reaches selection through `setCurrentIndex` (which is `ClearAndSelect`, so it fires `selectionChanged`), and one emission path means no double renders.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/qt/test_sidebar.py`:
 
@@ -997,12 +997,12 @@ def test_single_selection_signals_still_flow_for_every_node_kind(qtbot):
         sidebar.select_all_samples()
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_sidebar.py -q`
 Expected: the new tests FAIL (`Sidebar` has no `compare_requested`); every pre-existing test still PASSES.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `groundscope/qt/widgets/sidebar.py`:
 
@@ -1103,12 +1103,12 @@ In `groundscope/qt/widgets/sidebar.py`:
 
 The tree has a single column, so `selectedIndexes()` is one index per selected row; no per-column dedup is needed.
 
-- [ ] **Step 4: Run the sidebar-touching suites to verify they pass**
+- [x] **Step 4: Run the sidebar-touching suites to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_sidebar.py tests/qt/test_library.py -q`
 Expected: PASS — new tests green, existing tree/selection tests unaffected. If a pre-existing test fails, diagnose the root cause first (the likely culprit is emission timing through `_selection_changed`); do not edit the test without the test-change-log protocol.
 
-- [ ] **Step 5: Full suite + lint, then commit**
+- [x] **Step 5: Full suite + lint, then commit**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` and `uv run --extra dev ruff check .`
 
@@ -1131,7 +1131,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: Task 3's `ComparePane`/`CompareEntry`, Task 1's `assign_series_colors`/`median_d50`, Task 4's sidebar signals; existing `repository.get_session` / `session_runs` / `get_burr_set` / `get_grinder`, `loaded_run_from_model`, `_common.format_datetime` / `format_target` / `session_target` / `EMPTY`.
 - Produces: `LibraryView.show_compare(session_ids: list)`; compare renders on `self.compare_pane`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/qt/test_library.py`:
 
@@ -1198,12 +1198,12 @@ def test_compare_limit_hit_surfaces_a_status_message(window, qtbot):
     assert blocker.args == ["Compare holds up to 4 sessions."]
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_library.py -q`
 Expected: new tests FAIL (`LibraryView` has no `show_compare` / `compare_pane`); existing tests PASS.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `groundscope/qt/library_view.py`:
 
@@ -1304,12 +1304,12 @@ Add `from types import SimpleNamespace` to the module imports. Everything read o
 
 9. Update the module docstring's pane list sentence to mention the compare pane (one clause; the docstring's claims must stay true).
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_library.py tests/qt/test_sidebar.py -q`
 Expected: PASS.
 
-- [ ] **Step 5: Full suite + lint, then commit**
+- [x] **Step 5: Full suite + lint, then commit**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` and `uv run --extra dev ruff check .`
 
@@ -1329,14 +1329,14 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Modify: `.claude/work-log.md` (append entry)
 - Modify: `docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md` (check off all boxes)
 
-- [ ] **Step 1: Full verification**
+- [x] **Step 1: Full verification**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q`
 Expected: 374 baseline + every test added in Tasks 1–5, all passing; record the actual total.
 Run: `uv run --extra dev ruff check .`
 Expected: clean.
 
-- [ ] **Step 2: Mark BACKLOG.md item 2 shipped**
+- [x] **Step 2: Mark BACKLOG.md item 2 shipped**
 
 Change the item-2 heading to `### 2. Cross-session compare overlay — SHIPPED 2026-08-10` and insert above the original text:
 
@@ -1347,7 +1347,7 @@ Done: spec `docs/superpowers/specs/2026-08-10-cross-session-compare-overlay-desi
 multi-select (2-4 sessions) in `sidebar.py`. Original item text kept below for context.
 ```
 
-- [ ] **Step 3: Append the work-log entry**
+- [x] **Step 3: Append the work-log entry**
 
 Append to `.claude/work-log.md` (fill in the actual time and test count):
 
@@ -1385,7 +1385,7 @@ per the 2026-08-10 design spec.
 - docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md — Tasks 1-6 checked off.
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BACKLOG.md .claude/work-log.md docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md

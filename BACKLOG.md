@@ -43,7 +43,12 @@ making burr wear visible over time.
 - Open design question to settle first: what counts as a "comparable setting" across sessions
   (exact string match on `grind_setting` vs. numeric bucketing).
 
-### 2. Cross-session compare overlay
+### 2. Cross-session compare overlay — SHIPPED 2026-08-11
+
+Done: spec `docs/superpowers/specs/2026-08-10-cross-session-compare-overlay-design.md`, plan
+`docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md`. Compare charts + pane in
+`groundscope/qt/widgets/compare_charts.py` / `groundscope/qt/library/compare_pane.py`; sidebar
+multi-select (2-4 sessions) in `sidebar.py`. Original item text kept below for context.
 
 Cmd+click two sessions in the Library tree → overlay their trend charts and PSD curves.
 

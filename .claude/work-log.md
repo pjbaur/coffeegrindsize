@@ -3557,3 +3557,38 @@ Spec approved by user. writing-plans skill run.
 
 ### Plan Tracking
 - Brainstorming checklist complete (tasks 1-8); plan file is the active plan.
+
+---
+
+[2026-08-11 04:15] - Cross-session compare overlay: implemented and shipped
+
+### Context
+Executed docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md (all 6 tasks),
+per the 2026-08-10 design spec.
+
+### Actions Taken
+- Task 1: theme.SERIES + pure helpers (compare_trend_points, psd_curve, median_d50,
+  assign_series_colors) in groundscope/qt/widgets/compare_charts.py + unit tests.
+- Task 2: ComparePsdChart / CompareTrendChart widgets + offscreen tests.
+- Task 3: ComparePane + CompareEntry in groundscope/qt/library/compare_pane.py + tests.
+- Task 4: sidebar ExtendedSelection, compare_requested/compare_limit_hit, 4-session cap;
+  emission centralized on selectionChanged (tests appended to test_sidebar.py).
+- Task 5: LibraryView show_compare/_render_compare wiring + integration tests.
+- Task 6: full verification; BACKLOG.md item 2 marked shipped.
+
+### Decisions
+- Task 4 hardening beyond plan text (user-approved): cap-trim now moves currentIndex off a trimmed session node; regression test uses real Ctrl+click simulation.
+- Two mechanical import-placement deviations from brief literals for ruff compliance (test_sidebar.py QItemSelectionModel import to top block; library_view.py alphabetized library import).
+- Suite totals per task: 387 / 394 / 397 / 404→405 (fix round) / 412.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: macOS packaging (BACKLOG.md item 3) or Continuity Camera (item 4).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md — Tasks 1-6 checked off.

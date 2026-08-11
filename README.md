@@ -59,6 +59,10 @@ pyproject.toml              # Build config, dependencies, tool settings
 - pandas — data I/O
 - PySide6 — Qt desktop UI
 
+## Packaging
+
+To build an unsigned macOS `.app`, see [`packaging/README.md`](packaging/README.md).
+
 ## License
 
 MIT License. See `LICENSE` file.

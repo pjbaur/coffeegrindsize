@@ -3712,3 +3712,66 @@ packaging. Ran superpowers:brainstorming.
 ### Plan Tracking
 - GROUNDSCOPE_PLAN.md G8 — currently marked [x] but only the unbuilt spec file existed.
   To be re-verified when the bundle actually builds and passes smoke.
+
+[2026-08-11 16:40] - macOS packaging: shipped
+
+### Context
+BACKLOG item 3 / GROUNDSCOPE_PLAN.md G8. Executed
+docs/superpowers/plans/2026-08-11-macos-packaging.md (Tasks 1-4).
+
+### Actions Taken
+- Task 1: QSS moved to groundscope/resources/styles/, theme.load_qss() via
+  importlib.resources, package-data declared; 2 new tests.
+- Task 2: packaging/make_icon.py + packaging/Groundscope.icns (deterministic).
+- Task 3: packaging/groundscope.spec rewritten; packaging/smoke_bundle.sh added;
+  dist/Groundscope.app builds and passes smoke. Measured size: 144M.
+- Task 4: packaging/README.md, README pointer, BACKLOG/plan/CLAUDE.md updated;
+  two false claims corrected in the design spec (see Decisions).
+- All three documented build commands re-run end-to-end from the repo root at
+  close-out: make_icon (no diff - deterministic), pyinstaller (exit 0), smoke
+  (PASS, startup ~24s, 144M).
+
+### Decisions
+Three deviations from the plan as written. Two of them were defects in the plan,
+found only by executing it:
+- **datas + hiddenimports, not `datas=[]`.** The design spec claimed the
+  stylesheet would be collected via the module graph as package data. False:
+  groundscope/qt/theme.py names its package in a string
+  (`_QSS_PACKAGE = "groundscope.resources.styles"`) and loads it through
+  importlib.resources, and PyInstaller's modulegraph is a static AST walker that
+  cannot see through a string. Built with `datas=[]` the .qss was collected
+  nowhere (zero hits in every build TOC; PYZ dump showed 56 groundscope.* modules,
+  zero groundscope.resources*) and the app ran unstyled. Fix:
+  `collect_data_files("groundscope")` for the file plus hiddenimports
+  ["groundscope.resources", "groundscope.resources.styles"], because
+  importlib.resources.files() needs the package importable, not just present.
+  Design spec corrected in two places.
+- **Readiness poll replacing `sleep 20`.** The smoke script's first version slept
+  a fixed 20s. The bundle needs ~25s to reach MainWindow (PyInstaller's
+  pyi_rth_mplconfig repoints MPLCONFIGDIR at a fresh temp dir every launch, so
+  matplotlib rebuilds its font cache each run), so all its greps ran against a log
+  the app had not written to yet - it passed a bundle with no stylesheet in it.
+  Now polls for the SQLite file created during MainWindow construction (capped by
+  STARTUP_TIMEOUT, default 180), dwells, re-checks liveness, then greps. Design
+  spec Verification section corrected.
+- **Absolute Analysis script path.** PyInstaller resolves a relative script path
+  against the spec file's own directory (packaging/), not the build cwd
+  (PyInstaller/building/build_main.py:473-484), so the spec passes
+  `[str(ROOT / "groundscope" / "__main__.py")]`. Not a plan defect - an
+  implementation detail the plan did not specify.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Manual GUI pass by the user: open dist/Groundscope.app, drop an image, analyze,
+  confirm styling. Smoke is headless and cannot cover this.
+- Remaining follow-ups: code-signing + notarization, DMG, macOS CI job,
+  Continuity Camera capture (BACKLOG item 4).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-11-macos-packaging.md — Tasks 1-4 complete.
+- GROUNDSCOPE_PLAN.md G8 — re-checked, now genuinely verified.

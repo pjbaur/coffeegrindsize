@@ -58,7 +58,12 @@ Cmd+click two sessions in the Library tree → overlay their trend charts and PS
 - Main work: multi-select in `groundscope/qt/widgets/sidebar.py` tree + a compare detail pane
   in `groundscope/qt/library/`.
 
-### 3. macOS packaging
+### 3. macOS packaging — SHIPPED 2026-08-11
+
+Done: spec `docs/superpowers/specs/2026-08-11-macos-packaging-design.md`, plan
+`docs/superpowers/plans/2026-08-11-macos-packaging.md`. Build instructions in
+`packaging/README.md`. The bundle is unsigned — signing and notarization remain a
+follow-up. Original item text kept below for context.
 
 Listed as a Known Issue in `CLAUDE.md`. Produce an app bundle from the current Groundscope
 packaging (`pyproject.toml`, entry point `groundscope.qt.app:main`). Do **not** treat the old

@@ -136,6 +136,9 @@ app = BUNDLE(
     name="Groundscope.app",
     icon=str(ROOT / "packaging" / "Groundscope.icns"),
     bundle_identifier="app.groundscope.Groundscope",
+    # Keep the three version strings below in sync with `version` in pyproject.toml.
+    # Nothing enforces this: a stale value ships silently and surfaces only in Finder's
+    # Get Info and the About dialog.
     version="3.0.0",
     info_plist={
         "CFBundleName": "Groundscope",

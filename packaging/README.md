@@ -1,6 +1,7 @@
 # Packaging Groundscope for macOS
 
-Produces an unsigned `Groundscope.app`. Run everything from the repository root.
+Produces a `Groundscope.app` that is ad-hoc signed — not Developer ID signed, not
+notarized. Run everything from the repository root.
 
 ```sh
 uv run --extra dev python packaging/make_icon.py          # only when the icon changes
@@ -8,7 +9,9 @@ uv run --extra dev pyinstaller packaging/groundscope.spec --noconfirm
 bash packaging/smoke_bundle.sh dist/Groundscope.app
 ```
 
-The result lands at `dist/Groundscope.app` (gitignored), around 144 MB.
+The result lands at `dist/Groundscope.app` (gitignored). It measured 144 MB on the
+Intel host used to validate this build; the size varies with the build host's
+architecture (see the architecture gotcha below).
 
 ## What the smoke check covers
 
@@ -29,9 +32,12 @@ styling is applied.
 
 ## Gatekeeper
 
-The bundle is unsigned and un-notarized. On another Mac it must be opened via
-right-click → Open the first time. Signing and notarization are deliberate
-follow-ups, not part of this build.
+The bundle is **ad-hoc signed** (PyInstaller does this by default on macOS —
+`codesign --verify --deep --strict` exits 0), but it is **not Developer ID signed and
+not notarized**, which is what Gatekeeper actually wants. So on another Mac it must
+still be opened via right-click → Open the first time. Whoever picks up the signing
+follow-up is *replacing* an existing ad-hoc signature, not starting from an unsigned
+bundle. Signing and notarization are deliberate follow-ups, not part of this build.
 
 ## Files
 
@@ -39,6 +45,7 @@ follow-ups, not part of this build.
 |---|---|
 | `groundscope.spec` | PyInstaller spec. Resolves paths from the current working directory, so it must be run from the repository root. |
 | `make_icon.py` | Draws `Groundscope.icns` deterministically with Pillow + `iconutil`. |
+| `Groundscope.icns` | The app icon, and the only committed binary in the repo. **Generated** by `make_icon.py` — regenerate it rather than editing it, so the icon stays reproducible from source. |
 | `smoke_bundle.sh` | Post-build verification described above. |
 
 ## Gotchas
@@ -48,6 +55,18 @@ follow-ups, not part of this build.
   earlier spec forced all 1.1 GB of PySide6 in.
 
 - **Keep `upx=False`.** UPX corrupts dylibs on arm64.
+
+- **The bundle is built for whatever architecture the build host is.** The spec sets
+  `target_arch=None`, so PyInstaller produces a thin binary matching the machine you
+  build on — no `universal2`, no cross-compilation. The validated artifact and every
+  measurement committed here (144 MB, ~24s startup) come from a **native Intel Mac**
+  (`x86_64`, nothing under Rosetta). A contributor on Apple Silicon running the same
+  three commands gets an `arm64` bundle instead, of a different size; that is expected,
+  not a regression. Check what you actually built with
+  `lipo -archs dist/Groundscope.app/Contents/MacOS/Groundscope`. Handing an `x86_64`
+  bundle to an M-series Mac means running it under Rosetta 2. Whether the project
+  should ship per-host builds, a `universal2` bundle, or Intel-only-plus-Rosetta is
+  **undecided** — tracked in `BACKLOG.md` item 5.
 
 - **The stylesheet needs both `datas` *and* hidden imports — the module graph cannot
   find it.** `groundscope/qt/theme.py` holds its package name in a string

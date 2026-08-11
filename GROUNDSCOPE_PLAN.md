@@ -61,7 +61,7 @@ Empty MainWindow lays out all five regions matching mockup. No analysis yet.
 
 - [x] **C1** Add deps: `PySide6>=6.6`, `pytest-qt>=4`. (Drop `sv_ttk` deferred to Phase G.)
 - [x] **C2** `groundscope/qt/theme.py` — palette constants (`#FAFAF7`, `#FFFFFF`, `#F5F2EE`, accent brown `#5C3A1E`, etc.), `apply(QApplication)` loads QSS + sets font
-- [x] **C3** `resources/styles/groundscope.qss` — rounded 12px cards, brown buttons, hover/pressed, sidebar, stepper pills, scrollbar
+- [x] **C3** `resources/styles/groundscope.qss` — rounded 12px cards, brown buttons, hover/pressed, sidebar, stepper pills, scrollbar _(the file moved into the package at `groundscope/resources/styles/` in the 2026-08-11 macOS packaging work; the repo-root path named here no longer exists)_
 - [x] **C4** `groundscope/qt/main_window.py` — `QMainWindow` with QToolBar (top), `QSplitter(Horizontal)` central widget: sidebar | center column (`QSplitter(Vertical)` of step-panel/image-viewer over histogram-panel) | right metric column. Status bar. Drops accepted.
 - [x] **C5** Stub child widgets with correct placement, no behavior
 - [x] **C6** `groundscope/qt/app.py` + `groundscope/__main__.py` — `python -m groundscope` launches
@@ -129,7 +129,9 @@ Rename to Groundscope, delete old tkinter code, polish.
     PySide6 install in via `collect_submodules`, and `groundscope/qt/theme.py` resolved the
     stylesheet through `Path(__file__).parents[2]`, which does not survive freezing.
   - Completed 2026-08-11 under `docs/superpowers/specs/2026-08-11-macos-packaging-design.md`.
-    `dist/Groundscope.app` builds and passes `packaging/smoke_bundle.sh`.
+    `dist/Groundscope.app` builds and passes `packaging/smoke_bundle.sh`. **Headless
+    verification only — the manual GUI pass (cocoa rendering, styling) is still
+    outstanding**; a headless run cannot see an unstyled window.
 - [x] **G9** Run tests, log, commit Phase G, tag
 
 ---

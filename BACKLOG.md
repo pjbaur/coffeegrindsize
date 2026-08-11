@@ -8,7 +8,7 @@ the Session Cockpit redesign shipped.
 - **Session Cockpit redesign is complete and shipped**: implemented, polished, whole-branch
   reviewed, version bumped to **3.0.0**, tagged `v3.0.0`, merged to master as **PR #2**, CI
   green. Branch `main` is in sync with `origin/master`.
-- Test suite: **360 passing** via `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q`.
+- Test suite: **418 passing** via `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q`.
   Lint: `uv run --extra dev ruff check .` clean.
 - Core analysis modules (`groundscope/analysis`, `groundscope/core`) are regression-locked —
   untouched throughout the redesign; keep it that way unless requirements change.
@@ -19,7 +19,7 @@ the Session Cockpit redesign shipped.
 2. Design spec: `docs/superpowers/specs/2026-07-20-groundscope-ui-redesign-design.md`.
    Implementation plan (executed): `docs/superpowers/plans/2026-07-22-session-cockpit.md`.
 3. Verify baseline before changing anything:
-   `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → expect 374 passed.
+   `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` → expect 418 passed.
 
 ## Outstanding items
 
@@ -58,12 +58,14 @@ Cmd+click two sessions in the Library tree → overlay their trend charts and PS
 - Main work: multi-select in `groundscope/qt/widgets/sidebar.py` tree + a compare detail pane
   in `groundscope/qt/library/`.
 
-### 3. macOS packaging — SHIPPED 2026-08-11
+### 3. macOS packaging — SHIPPED 2026-08-11 (headless verification only)
 
 Done: spec `docs/superpowers/specs/2026-08-11-macos-packaging-design.md`, plan
 `docs/superpowers/plans/2026-08-11-macos-packaging.md`. Build instructions in
-`packaging/README.md`. The bundle is unsigned — signing and notarization remain a
-follow-up. Original item text kept below for context.
+`packaging/README.md`. Headless verification is complete (`packaging/smoke_bundle.sh`
+passes); **the manual GUI pass — cocoa rendering and styling — is still outstanding**.
+The bundle is ad-hoc signed only — Developer ID signing and notarization remain a
+follow-up. Further follow-ups in item 5. Original item text kept below for context.
 
 Listed as a Known Issue in `CLAUDE.md`. Produce an app bundle from the current Groundscope
 packaging (`pyproject.toml`, entry point `groundscope.qt.app:main`). Do **not** treat the old
@@ -75,6 +77,44 @@ Additional capture paths beyond drag-drop and watch folder. Spec explicitly defe
 ("drag-drop and watch folder only" in V1). Entry points would sit alongside the existing
 drop/watch handling in `groundscope/qt/session_view.py` and
 `groundscope/qt/session_controller.py`.
+
+### 5. macOS packaging follow-ups
+
+Recorded 2026-08-11 from the whole-branch review of the packaging work
+(`.superpowers/sdd/2026-08-11-macos-packaging/final-review.md`). None blocked the merge;
+all three are gaps between "builds on the machine it was built on" and "an app we hand to
+users."
+
+**5a. Cold start costs ~24s on every launch.** Measured: `matplotlib.font_manager` alone is
+**18.8s cold vs 0.2s warm** on the validated Intel host. Cause: PyInstaller's
+`pyi_rth_mplconfig` runtime hook sets `MPLCONFIGDIR` to a fresh temp dir *unconditionally*
+(it does not honour a pre-existing value) and deletes it at exit, so matplotlib rebuilds its
+font cache every single launch. Users have no workaround — exporting `MPLCONFIGDIR` is
+overwritten. Fix direction: a project runtime hook ordered *after* PyInstaller's that
+repoints `MPLCONFIGDIR` at a persistent cache directory; `groundscope/data/storage.py`
+already resolves a persistent dir via `platformdirs`, so the pattern exists. A splash screen
+treats the symptom, not the cause. The 18.8s figure is recorded here so nobody has to
+re-derive it.
+
+**5b. Architecture policy is undecided.** `packaging/groundscope.spec` uses
+`target_arch=None`, so the bundle matches the build host; the validated artifact is thin
+`x86_64` from a native Intel Mac. Decide between build-per-host, a `universal2` bundle, and
+Intel-only-plus-Rosetta (Apple has signalled Rosetta is winding down). Until then the gotcha
+in `packaging/README.md` documents the situation. Apple Silicon behaviour has never been
+tested — no arm64 machine was available.
+
+**5c. macOS CI job.** Out of scope for the packaging branch, correctly so. **When this is
+picked up, fix these two `packaging/smoke_bundle.sh` bugs first** — both turn a CI *failure*
+into a CI *hang*, which is materially worse:
+- `:49` — `wait "$PID"` can block forever after SIGTERM.
+- `:78` — a non-numeric `STARTUP_TIMEOUT` makes the timeout branch never fire. The `[` sits
+  in an `if` condition, which `set -e` exempts, so the script waits indefinitely while
+  emitting one "integer expected" line per second rather than aborting.
+
+**5d. Signing and notarization.** Tracked as prose in item 3 above: the bundle is ad-hoc
+signed (PyInstaller's default), not Developer ID signed and not notarized, so Gatekeeper
+requires right-click → Open on another Mac. Whoever picks this up replaces an existing
+signature rather than starting from an unsigned bundle.
 
 ## Minor / hygiene (non-blocking)
 

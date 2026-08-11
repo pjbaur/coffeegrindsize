@@ -198,7 +198,9 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Files:**
 - Create: `packaging/make_icon.py`
 - Create (generated, committed): `packaging/Groundscope.icns`
-- Test: manual verification steps below (a generator script that shells out to `iconutil` is not worth a pytest fixture; its output is checked directly)
+- Test: `tests/packaging/test_make_icon.py` — covers the pure Pillow drawing. The `iconutil`
+  shell-out and the `.icns` output are checked by the manual steps below instead, since they
+  are macOS-only and would not run in CI.
 
 **Interfaces:**
 - Consumes: nothing.
@@ -334,12 +336,76 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 2: Run the generator**
+- [ ] **Step 2: Write the drawing tests**
+
+`packaging/` is not an importable package, so the test loads the module by path. Create
+`tests/packaging/__init__.py` (empty) and `tests/packaging/test_make_icon.py`:
+
+```python
+"""The icon generator's drawing must be deterministic - rebuilds must not churn the binary."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PIL")
+
+_MODULE_PATH = Path(__file__).resolve().parents[2] / "packaging" / "make_icon.py"
+_spec = importlib.util.spec_from_file_location("make_icon", _MODULE_PATH)
+make_icon = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(make_icon)
+
+
+def test_draw_mark_returns_requested_size_and_mode():
+    image = make_icon._draw_mark(128)
+
+    assert image.size == (128, 128)
+    assert image.mode == "RGBA"
+
+
+def test_draw_mark_is_deterministic():
+    """Positions are literals, not random, so two calls must be byte-identical."""
+    first = make_icon._draw_mark(128)
+    second = make_icon._draw_mark(128)
+
+    assert first.tobytes() == second.tobytes()
+
+
+def test_iconset_covers_every_size_macos_requires():
+    names = {name for name, _ in make_icon._ICONSET}
+
+    assert names == {
+        "icon_16x16.png",
+        "icon_16x16@2x.png",
+        "icon_32x32.png",
+        "icon_32x32@2x.png",
+        "icon_128x128.png",
+        "icon_128x128@2x.png",
+        "icon_256x256.png",
+        "icon_256x256@2x.png",
+        "icon_512x512.png",
+        "icon_512x512@2x.png",
+    }
+    assert max(size for _, size in make_icon._ICONSET) == make_icon._MASTER_SIZE
+
+
+def test_particles_stay_inside_the_canvas():
+    for center_x, center_y, radius in make_icon._PARTICLES:
+        assert 0.0 < center_x - radius and center_x + radius < 1.0
+        assert 0.0 < center_y - radius and center_y + radius < 1.0
+```
+
+Run: `uv run --extra dev pytest tests/packaging/test_make_icon.py -v`
+Expected: FAIL — `packaging/make_icon.py` does not exist yet. Write it (Step 1 above), then this
+passes with 4 tests.
+
+- [ ] **Step 3: Run the generator**
 
 Run: `uv run --extra dev python packaging/make_icon.py`
 Expected: prints `wrote /…/packaging/Groundscope.icns (<N> bytes)` with a non-zero byte count.
 
-- [ ] **Step 3: Verify the output is a real icns and is reproducible**
+- [ ] **Step 4: Verify the output is a real icns and is reproducible**
 
 ```bash
 file packaging/Groundscope.icns
@@ -352,15 +418,15 @@ Expected: `file` reports `Mac OS X icon`, and the two `shasum` values are identi
 
 If the hashes differ, the drawing is picking up nondeterminism — fix it before continuing rather than committing an icon that churns on every build.
 
-- [ ] **Step 4: Lint**
+- [ ] **Step 5: Run the full suite and lint**
 
-Run: `uv run --extra dev ruff check .`
-Expected: `All checks passed!`
+Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
+Expected: `418 passed` (412 baseline + 2 from Task 1 + 4 here) and `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add packaging/make_icon.py packaging/Groundscope.icns
+git add packaging/make_icon.py packaging/Groundscope.icns tests/packaging
 git commit -m "feat: generate the Groundscope app icon from a committed script
 
 Draws a flat mark in the existing brand colors at every iconset size and
@@ -369,6 +435,10 @@ literals - so rebuilds do not churn the binary.
 
 Placeholder-quality by design; swapping in real artwork means editing one
 drawing function.
+
+Tests cover the pure Pillow drawing - size, mode, determinism, iconset
+coverage, particle bounds. The iconutil shell-out stays manual: it is
+macOS-only and would not run in CI.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 ```
@@ -648,7 +718,7 @@ Note the number for the work-log entry in Task 4. This is an outcome to report, 
 - [ ] **Step 6: Confirm the source app and tests are unaffected**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
-Expected: `414 passed`, `All checks passed!`
+Expected: `418 passed`, `All checks passed!`
 
 - [ ] **Step 7: Confirm build output is not staged**
 
@@ -866,6 +936,6 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 - `uv run --extra dev pyinstaller packaging/groundscope.spec --noconfirm` produces `dist/Groundscope.app`.
 - `bash packaging/smoke_bundle.sh dist/Groundscope.app` exits 0.
-- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` reports 414 passed.
+- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` reports 418 passed.
 - `uv run --extra dev ruff check .` is clean.
 - The user has done one manual GUI pass — the one thing none of the above can prove.

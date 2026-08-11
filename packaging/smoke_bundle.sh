@@ -19,6 +19,9 @@ BIN="$APP/Contents/MacOS/Groundscope"
 # (PyInstaller's mplconfig runtime hook points MPLCONFIGDIR at a fresh temp dir),
 # which alone takes ~30s before any Groundscope code runs.
 STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-180}"
+# Dwell between "main window built" and reading the log, so that anything the
+# app emits on the way out of startup has been written before it is inspected.
+SETTLE_SECONDS="${SETTLE_SECONDS:-3}"
 
 fail() { printf '\nFAIL: %s\n' "$1" >&2; exit 1; }
 ok() { printf '  ok  %s\n' "$1"; }
@@ -82,12 +85,20 @@ while [ ! -f "$DB" ]; do
 done
 ok "startup completed in ~${waited}s (main window built)"
 
+# The DB lands mid-construction: _apply_launch_rule(), window.show() and
+# app.exec() all still run after it. Grepping the instant the file appears would
+# race that tail - a traceback from show() might not be written yet, and the
+# process might be dying but not yet dead, so `kill -0` would still succeed and
+# the check would report PASS on an app that cannot open its window. Dwell first
+# so that output exists to be read.
+sleep "$SETTLE_SECONDS"
+
 if ! kill -0 "$PID" 2>/dev/null; then
     printf '\n--- captured output ---\n' >&2
     cat "$LOG" >&2
     fail "the app exited during startup"
 fi
-ok "process survived startup"
+ok "process survived startup (still alive ${SETTLE_SECONDS}s after the main window was built)"
 
 while IFS='|' read -r pattern description; do
     if grep -qF "$pattern" "$LOG"; then
@@ -102,6 +113,16 @@ Groundscope QSS not found|the stylesheet did not make it into the bundle
 could not find or load the Qt platform plugin|Qt platform plugin failed to load
 PATTERNS
 ok "startup output is clean"
+
+# Re-check liveness last: a crash during the dwell or the grep leaves a process
+# that was alive when checked above but is gone now. Without this the script
+# would print PASS for an app that has already died.
+if ! kill -0 "$PID" 2>/dev/null; then
+    printf '\n--- captured output ---\n' >&2
+    cat "$LOG" >&2
+    fail "the app exited after startup"
+fi
+ok "still running at the end of the check"
 
 printf '\nPASS  %s (%s)\n' "$APP" "$(du -sh "$APP" | cut -f1)"
 printf 'Note: headless check. Cocoa rendering and visual correctness still need a manual pass.\n'

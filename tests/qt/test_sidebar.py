@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PIL import Image
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QInputDialog, QLabel, QPushButton, QToolButton
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -599,3 +599,37 @@ def test_single_selection_signals_still_flow_for_every_node_kind(qtbot):
     assert blocker.args == [3]
     with qtbot.waitSignal(sidebar.all_samples_requested):
         sidebar.select_all_samples()
+
+
+def test_a_rejected_over_cap_selection_moves_current_index_off_the_trimmed_node(qtbot):
+    """A real Cmd/Ctrl-click in ExtendedSelection moves currentIndex to the clicked row even
+    when that click only toggles the selection (no Shift held) — including when the click's
+    selection is then rejected by the cap trim. Left stale, a later ambiguous selection change
+    (0 selected, here) would fall back to currentIndex() and emit for the rejected, deselected
+    node instead of a session still part of the compare.
+
+    A raw ``selectionModel().select(index, Select | Current)`` call does *not* reproduce this:
+    Qt's ``Current`` flag has drag-selection replace semantics there (each call replaces the
+    previous ``Current``-tagged range instead of adding to it), unlike a real click. Only an
+    actual simulated mouse click reproduces the currentIndex staleness this test guards.
+    """
+    sidebar = _compare_tree(qtbot, 5)
+
+    def ctrl_click(row: int) -> None:
+        qtbot.mouseClick(
+            sidebar.tree.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier,
+            sidebar.tree.visualRect(_session_index(sidebar, row)).center(),
+        )
+
+    for row in range(4):
+        ctrl_click(row)
+    fifth = _session_index(sidebar, 4)
+    with qtbot.waitSignal(sidebar.compare_limit_hit):
+        ctrl_click(4)  # over the cap; the trim rejects it but Qt has already moved current here
+    assert sidebar.tree.currentIndex() != fifth
+
+    with qtbot.waitSignal(sidebar.session_selected) as blocker:
+        sidebar.tree.selectionModel().clearSelection()
+    assert blocker.args == [103]

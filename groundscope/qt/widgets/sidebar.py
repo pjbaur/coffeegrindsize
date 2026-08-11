@@ -216,6 +216,15 @@ class Sidebar(QFrame):
             try:
                 for index in over_cap:
                     selection_model.select(index, QItemSelectionModel.SelectionFlag.Deselect)
+                if self.tree.currentIndex() in over_cap:
+                    # A real Cmd/Ctrl-click moves Qt's currentIndex to the clicked row even
+                    # when the trim above rejects that click's selection; left alone, a later
+                    # ambiguous selection change (0 or >1 selected but < 2 sessions) would fall
+                    # back to currentIndex() and emit a single-node signal for the rejected,
+                    # deselected node instead of a session still in the compare.
+                    kept_index = self._find_index(NODE_SESSION, self._compare_order[-1], QModelIndex())
+                    if kept_index is not None:
+                        selection_model.setCurrentIndex(kept_index, QItemSelectionModel.SelectionFlag.NoUpdate)
             finally:
                 self._trimming_selection = False
             self.compare_limit_hit.emit()

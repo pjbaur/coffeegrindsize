@@ -788,6 +788,18 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 - [x] **Step 1: Write `packaging/README.md`**
 
+> **Shipped differently — read `packaging/README.md` for the real thing.** The Gotchas section
+> in the template below is **false** where it says the stylesheet "is collected via the module
+> graph — it does not belong in the spec's `datas`." It does belong there. `theme.py` names its
+> package in a string and loads it through `importlib.resources`, which PyInstaller's static
+> module graph cannot follow, so the shipped spec needs `collect_data_files("groundscope")`
+> **and** `hiddenimports=["groundscope.resources", "groundscope.resources.styles"]` — the data
+> file for the bytes, the hidden imports because `importlib.resources.files()` needs the package
+> importable. Built the template's way, the bundle contained no `.qss` and started unstyled.
+> The shipped README says this correctly and carries two further gotchas the template lacks:
+> `Analysis` script paths must be absolute, and the smoke check polls for a readiness signal
+> instead of sleeping a fixed interval.
+
 ```markdown
 # Packaging Groundscope for macOS
 

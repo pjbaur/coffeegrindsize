@@ -79,8 +79,10 @@ documented command above pins that.
 
 ### Spec rewrite, concretely
 
-- `hiddenimports=[]`. PyInstaller ships its own PySide6 hook, which collects the required Qt
-  plugins (`platforms/libqcocoa`, `styles`). `collect_submodules` only adds the addons back.
+- **No `collect_submodules("PySide6")`.** PyInstaller ships its own PySide6 hook, which collects
+  the required Qt plugins (`platforms/libqcocoa`, `styles`); `collect_submodules` only adds the
+  addons back. Nothing PySide6-related belongs in `hiddenimports` — its only entries are the two
+  stylesheet packages named below.
 - `excludes` covering `tkinter`, `PyQt5`, `PyQt6`, the unused PySide6 addon modules
   (`QtWebEngineCore`, `Qt3D*`, `QtQuick*`, `QtCharts`, `QtMultimedia`, …) and matplotlib's
   Tk backends.

@@ -44,7 +44,7 @@ build's).
 | Component | Responsibility |
 |---|---|
 | `groundscope/resources/styles/groundscope.qss` | The stylesheet, relocated inside the package. Repo-root `resources/` is removed. |
-| `groundscope/qt/theme.py` | Loads QSS through `importlib.resources.files("groundscope.resources.styles")`. One code path, frozen or not. |
+| `groundscope/qt/theme.py` | Loads QSS through `importlib.resources.files("groundscope.resources.styles")`. One code path, frozen or not. Because the package name lives in a *string*, PyInstaller's module graph cannot see it: the spec must declare the file in `datas` and the packages in `hiddenimports` (see "Spec rewrite"). |
 | `packaging/make_icon.py` | Draws the mark at every `.iconset` size (16–1024 px, 1× and 2×), shells out to `iconutil`, emits `packaging/Groundscope.icns`. Script and output both committed. |
 | `packaging/groundscope.spec` | Rewritten: no `collect_submodules`, explicit `excludes`, icon and `info_plist` wired, `upx=False`. |
 | `packaging/smoke_bundle.sh` | Launches the built binary headless, asserts it survives startup with clean stderr, kills it. |
@@ -63,7 +63,8 @@ reverse-engineering a binary.
 `importlib.resources` behaves identically frozen and unfrozen. The alternative —
 a `sys._MEIPASS` branch — adds a code path that only ever executes inside a real bundle, so
 unit tests can only fake it. Moving the file costs one `git mv`, one `pyproject.toml` line,
-and one `datas` entry removed from the spec, and it deletes the untestable branch entirely.
+and two declarations in the spec (`datas` + `hiddenimports`, per the correction above), and it
+deletes the untestable branch entirely.
 
 ## Build flow
 
@@ -78,12 +79,21 @@ documented command above pins that.
 
 ### Spec rewrite, concretely
 
-- `hiddenimports=[]`. PyInstaller ships its own PySide6 hook, which collects the required Qt
-  plugins (`platforms/libqcocoa`, `styles`). `collect_submodules` only adds the addons back.
+- **No `collect_submodules("PySide6")`.** PyInstaller ships its own PySide6 hook, which collects
+  the required Qt plugins (`platforms/libqcocoa`, `styles`); `collect_submodules` only adds the
+  addons back. Nothing PySide6-related belongs in `hiddenimports` — its only entries are the two
+  stylesheet packages named below.
 - `excludes` covering `tkinter`, `PyQt5`, `PyQt6`, the unused PySide6 addon modules
   (`QtWebEngineCore`, `Qt3D*`, `QtQuick*`, `QtCharts`, `QtMultimedia`, …) and matplotlib's
   Tk backends.
-- `datas=[]` for the stylesheet — it now rides along as package data via the module graph.
+- `datas=collect_data_files("groundscope")` plus
+  `hiddenimports=["groundscope.resources", "groundscope.resources.styles"]` for the stylesheet.
+  **Corrected during implementation:** this design originally said `datas=[]` on the assumption
+  that package data rides along via the module graph. It does not. `theme.py` names its package
+  in a string and reaches it with `importlib.resources`; PyInstaller's modulegraph is a static
+  AST walker and cannot see through a string, so the built bundle contained no `.qss` at all and
+  ran unstyled. Both declarations are needed — the data file for the bytes, the hidden imports
+  because `importlib.resources.files()` requires the package to be importable.
 - `icon="packaging/Groundscope.icns"`.
 - `info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "3.0.0"}`.
 - `upx=False`.
@@ -106,6 +116,15 @@ is an outcome to measure and record, not a target to assert in advance.
 The smoke script runs with `QT_QPA_PLATFORM=offscreen`: headless, steals no focus, works over
 SSH. It launches the bundled binary, waits for startup, asserts the process is alive, asserts
 stderr carries no traceback, no `ModuleNotFoundError`, and no QSS warning, then terminates it.
+
+**Corrected during implementation:** "waits for startup" was first built as a fixed `sleep 20`.
+That is too short — PyInstaller's `pyi_rth_mplconfig` hook repoints `MPLCONFIGDIR` at a fresh
+temp directory on each launch, so matplotlib rebuilds its font cache every run and the app needs
+roughly half a minute to reach `MainWindow`. The sleep version passed a bundle that had no
+stylesheet in it: the greps ran against a log the app had not written to yet, so they matched
+nothing and every check was vacuous. The script now polls for the SQLite file the app creates
+during `MainWindow` construction (capped by `STARTUP_TIMEOUT`, default 180s), then dwells and
+re-checks liveness before grepping.
 
 **Stated limit:** offscreen proves that modules, resources, and Qt plugins load. It does not
 prove cocoa rendering or that the UI looks correct. A manual pass by the user closes that gap:

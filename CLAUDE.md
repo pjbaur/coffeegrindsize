@@ -49,7 +49,9 @@ Tests cover core analysis behavior, persistence, controller workflows, and Qt UI
 
 ## Known Issues
 
-- macOS packaging remains optional/follow-up unless Phase G time permits.
+- macOS `.app` packaging is done as far as headless verification goes
+  (`packaging/README.md`); the manual GUI pass is still outstanding. The bundle is
+  ad-hoc signed only: Developer ID signing and notarization are the remaining follow-up.
 
 ## Build Artifacts
 

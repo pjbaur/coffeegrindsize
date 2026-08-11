@@ -3712,3 +3712,130 @@ packaging. Ran superpowers:brainstorming.
 ### Plan Tracking
 - GROUNDSCOPE_PLAN.md G8 — currently marked [x] but only the unbuilt spec file existed.
   To be re-verified when the bundle actually builds and passes smoke.
+
+[2026-08-11 16:40] - macOS packaging: shipped
+
+### Context
+BACKLOG item 3 / GROUNDSCOPE_PLAN.md G8. Executed
+docs/superpowers/plans/2026-08-11-macos-packaging.md (Tasks 1-4).
+
+### Actions Taken
+- Task 1: QSS moved to groundscope/resources/styles/, theme.load_qss() via
+  importlib.resources, package-data declared; 2 new tests.
+- Task 2: packaging/make_icon.py + packaging/Groundscope.icns (deterministic).
+- Task 3: packaging/groundscope.spec rewritten; packaging/smoke_bundle.sh added;
+  dist/Groundscope.app builds and passes smoke. Measured size: 144M.
+- Task 4: packaging/README.md, README pointer, BACKLOG/plan/CLAUDE.md updated;
+  two false claims corrected in the design spec (see Decisions).
+- All three documented build commands re-run end-to-end from the repo root at
+  close-out: make_icon (no diff - deterministic), pyinstaller (exit 0), smoke
+  (PASS, startup ~24s, 144M).
+
+### Decisions
+Three deviations from the plan as written. Two of them were defects in the plan,
+found only by executing it:
+- **datas + hiddenimports, not `datas=[]`.** The design spec claimed the
+  stylesheet would be collected via the module graph as package data. False:
+  groundscope/qt/theme.py names its package in a string
+  (`_QSS_PACKAGE = "groundscope.resources.styles"`) and loads it through
+  importlib.resources, and PyInstaller's modulegraph is a static AST walker that
+  cannot see through a string. Built with `datas=[]` the .qss was collected
+  nowhere (zero hits in every build TOC; PYZ dump showed 56 groundscope.* modules,
+  zero groundscope.resources*) and the app ran unstyled. Fix:
+  `collect_data_files("groundscope")` for the file plus hiddenimports
+  ["groundscope.resources", "groundscope.resources.styles"], because
+  importlib.resources.files() needs the package importable, not just present.
+  Design spec corrected in two places.
+- **Readiness poll replacing `sleep 20`.** The smoke script's first version slept
+  a fixed 20s. The bundle needs ~25s to reach MainWindow (PyInstaller's
+  pyi_rth_mplconfig repoints MPLCONFIGDIR at a fresh temp dir every launch, so
+  matplotlib rebuilds its font cache each run), so all its greps ran against a log
+  the app had not written to yet - it passed a bundle with no stylesheet in it.
+  Now polls for the SQLite file created during MainWindow construction (capped by
+  STARTUP_TIMEOUT, default 180), dwells, re-checks liveness, then greps. Design
+  spec Verification section corrected.
+- **Absolute Analysis script path.** PyInstaller resolves a relative script path
+  against the spec file's own directory (packaging/), not the build cwd
+  (PyInstaller/building/build_main.py:473-484), so the spec passes
+  `[str(ROOT / "groundscope" / "__main__.py")]`. Not a plan defect - an
+  implementation detail the plan did not specify.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Manual GUI pass by the user: open dist/Groundscope.app, drop an image, analyze,
+  confirm styling. Smoke is headless and cannot cover this.
+- Remaining follow-ups: code-signing + notarization, DMG, macOS CI job,
+  Continuity Camera capture (BACKLOG item 4).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-11-macos-packaging.md — Tasks 1-4 complete.
+- GROUNDSCOPE_PLAN.md G8 — re-checked, now genuinely verified.
+
+## [2026-08-11 10:01] - Final-review fix wave (macOS packaging)
+
+### Context
+Whole-branch final review of `macos-packaging` before merge
+(`.superpowers/sdd/2026-08-11-macos-packaging/final-review.md`). Verdict: **Ready to
+merge, with follow-ups** — 0 Critical, 3 Important, 12 Minor, 0 deferred minors ruled
+must-fix. This entry records the fix wave applied in response. Documentation plus one
+code comment; **no behavior changes**, no rebuild.
+
+### Actions Taken
+- **I1 — bundle architecture undocumented.** Added an architecture gotcha to
+  `packaging/README.md`: the spec's `target_arch=None` builds for the host, the
+  committed measurements come from a native Intel Mac (`x86_64`, not Rosetta), an
+  Apple Silicon contributor gets `arm64` from the same commands, `universal2` is
+  undecided. Softened the flat "around 144 MB" to a measurement on a specific host.
+- **I2 — ~24s cold start.** Promoted from a smoke-script comment to `BACKLOG.md`
+  item 5a with the measured 18.8s cold / 0.2s warm `matplotlib.font_manager` figure
+  and the cause (`pyi_rth_mplconfig` sets `MPLCONFIGDIR` unconditionally, so users
+  have no workaround) and the fix direction (project runtime hook ordered after
+  PyInstaller's, persistent `platformdirs` cache dir).
+- **I3 — three unqualified "done" markers.** Qualified, not un-ticked (the GUI pass is
+  the user's to perform): `GROUNDSCOPE_PLAN.md` G8, `BACKLOG.md` item 3 header, and
+  `CLAUDE.md` Known Issues all now say headless verification is complete and the
+  manual GUI pass is outstanding.
+- **New `BACKLOG.md` item 5** — macOS packaging follow-ups: 5a cold start, 5b
+  architecture policy, 5c macOS CI job (with B5 `wait "$PID"` and B4 non-numeric
+  `STARTUP_TIMEOUT` as preconditions — both turn a CI failure into a CI hang),
+  5d signing/notarization.
+- **M8** — `packaging/README.md` no longer calls the bundle "unsigned"; it is ad-hoc
+  signed, not Developer ID signed, not notarized. Right-click → Open stays correct.
+- **M9** — added `Groundscope.icns` to the `packaging/README.md` Files table, noting
+  it is generated by `make_icon.py` and should be regenerated rather than edited.
+- **M11** — `GROUNDSCOPE_PLAN.md` C3 gained a parenthetical that the stylesheet moved
+  to `groundscope/resources/styles/`; the historical step text is unchanged.
+- **M12** — corrected `BACKLOG.md` test counts 360 → 418 and 374 → 418.
+- **B7** — comment at `packaging/groundscope.spec` `BUNDLE(version=...)`: keep the
+  three version strings in sync with `pyproject.toml`. Comment only.
+
+### Decisions
+- **Qualified the "done" markers rather than doing the GUI pass.** The pass requires a
+  human at a Mac; ticking it would repeat the exact mistake G8's correction record
+  exists to prevent (the missing-stylesheet defect shipped through a green headless
+  smoke check).
+- **B7 stays a comment.** Deriving the version via `importlib.metadata` is a behavior
+  change and out of scope for a fix wave.
+- **M10 deliberately not fixed.** `"Nothing started."` under the SHIPPED header matches
+  the house style of items 1 and 2; fixing it alone would be inconsistent.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Manual GUI pass by the user: open `dist/Groundscope.app`, drop an image, run an
+  analysis, confirm styling. Then tick G8's GUI clause and `BACKLOG.md` item 3.
+- Merge `macos-packaging`.
+
+### Plan Tracking
+- `docs/superpowers/plans/2026-08-11-macos-packaging.md` — Tasks 1-4 complete; the
+  manual GUI pass at :975 remains unchecked and is now reflected in all three markers.
+- `GROUNDSCOPE_PLAN.md` G8 — headless verification complete, GUI pass outstanding.

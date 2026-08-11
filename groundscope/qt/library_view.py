@@ -4,7 +4,8 @@ Phase 5 parked the whole pre-redesign central layout in here — an ``ImageViewe
 cards and a ``HistogramPanel`` driven by ``QtAnalysisController`` — as a transitional measure
 while Session mode was still a stub. Phase 7b-2 replaces that with what spec §3 actually
 describes: a ``QSplitter`` of the 7b-1 ``Sidebar`` and a ``QStackedWidget`` of one small detail
-pane per node kind, swapped from the sidebar's selection signals.
+pane per node kind, swapped from the sidebar's selection signals — plus, as of the 2026-08-10
+cross-session compare overlay, a ``ComparePane`` for the sidebar's multi-select.
 
 **This view reads; it does not write.** Every query the panes need is issued here (the panes
 themselves are database-free, which is what makes them testable against plain namespaces), but
@@ -24,6 +25,7 @@ at a time and never analyzes a new one.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 from PIL import Image
@@ -44,14 +46,17 @@ from groundscope.qt.constants import NO_OVERLAY_HINT
 from groundscope.qt.feedback import busy_cursor
 from groundscope.qt.library import (
     BurrSetDetailPane,
+    CompareEntry,
+    ComparePane,
     PlaceholderPane,
     RunDetailPane,
     RunTablePane,
     SessionDetailPane,
 )
-from groundscope.qt.library._common import session_target
+from groundscope.qt.library._common import EMPTY, format_datetime, format_target, session_target
 from groundscope.qt.run_lifecycle import load_run, loaded_run_from_model
 from groundscope.qt.session_controller import SessionController
+from groundscope.qt.widgets.compare_charts import assign_series_colors, median_d50
 from groundscope.qt.widgets.inspect_drawer import InspectDrawer
 from groundscope.qt.widgets.sidebar import (
     NODE_ALL_SAMPLES,
@@ -70,6 +75,9 @@ _DRAWER_HEIGHT_FRACTION = 0.8
 
 _START_SESSION_HINT = "No session is running. Start one to record shots."
 
+_COMPARE = "compare"
+_COMPARE_LIMIT_HINT = "Compare holds up to 4 sessions."
+
 
 class LibraryView(QWidget):
     """Tree + detail browser for everything already recorded."""
@@ -82,7 +90,8 @@ class LibraryView(QWidget):
     def __init__(self, controller: SessionController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
-        self._selection: tuple[str, int | None] | None = None
+        self._selection: tuple[str, int | tuple[int, ...] | None] | None = None
+        self._compare_colors: dict[int, str] = {}
         # At most one run's detection geometry, for the drawer's region/erase tools. The cockpit
         # keeps a small LRU because it analyzes a stream of shots; Library only ever produces one
         # state at a time (a Re-analyze the user just asked for), so a single slot is the whole
@@ -123,12 +132,14 @@ class LibraryView(QWidget):
         self.session_pane = SessionDetailPane()
         self.burr_set_pane = BurrSetDetailPane()
         self.run_table_pane = RunTablePane()
+        self.compare_pane = ComparePane()
         for pane in (
             self.placeholder_pane,
             self.run_pane,
             self.session_pane,
             self.burr_set_pane,
             self.run_table_pane,
+            self.compare_pane,
         ):
             self.detail_stack.addWidget(pane)
         self.splitter.addWidget(self.detail_stack)
@@ -151,6 +162,8 @@ class LibraryView(QWidget):
         self.sidebar.grinder_selected.connect(self.show_grinder)
         self.sidebar.all_samples_requested.connect(self.show_all_samples)
         self.sidebar.favorites_requested.connect(self.show_favorites)
+        self.sidebar.compare_requested.connect(self.show_compare)
+        self.sidebar.compare_limit_hit.connect(self._on_compare_limit_hit)
 
         self.start_session_button.clicked.connect(self.start_session_requested)
         self.run_pane.open_inspect_requested.connect(self.open_inspect)
@@ -195,6 +208,13 @@ class LibraryView(QWidget):
         self._selection = (NODE_FAVORITES, None)
         self._render_selection()
 
+    def show_compare(self, session_ids: list) -> None:
+        self._selection = (_COMPARE, tuple(int(session_id) for session_id in session_ids))
+        self._render_selection()
+
+    def _on_compare_limit_hit(self) -> None:
+        self.status_message.emit(_COMPARE_LIMIT_HINT)
+
     def clear_selection(self) -> None:
         """Drop back to the neutral pane — what a delete leaves behind."""
         self._selection = None
@@ -221,6 +241,8 @@ class LibraryView(QWidget):
             self._render_flat_runs("All Samples", repository.list_all_runs)
         elif kind == NODE_FAVORITES:
             self._render_flat_runs("Favorites", repository.list_favorites)
+        elif kind == _COMPARE and node_id:
+            self._render_compare(node_id)
         else:
             self._show_placeholder()
 
@@ -260,15 +282,70 @@ class LibraryView(QWidget):
                 self._show_placeholder()
                 return
             sessions = repository.list_sessions(db, burr_set_id)
-            # One count query per session: a burr set holds a handful of sessions, and reading
-            # ``session.runs`` instead would lazy-load a relationship off a row that is about to
-            # be detached.
-            counts = {
-                int(session.id): len(repository.session_runs(db, session.id, include_excluded=True))
+            # One query per session: a burr set holds a handful of sessions, and reading
+            # ``session.runs`` instead would lazy-load a relationship off a row that is about
+            # to be detached. Rows are snapshotted via ``loaded_run_from_model`` inside the
+            # scope so the pane's table (run counts) and drift chart read plain objects.
+            runs_by_session = {
+                int(session.id): [
+                    loaded_run_from_model(row) for row in repository.session_runs(db, session.id, include_excluded=True)
+                ]
                 for session in sessions
             }
-        self.burr_set_pane.set_burr_set(burr_set, sessions, counts)
+        self.burr_set_pane.set_burr_set(burr_set, sessions, runs_by_session)
         self.detail_stack.setCurrentWidget(self.burr_set_pane)
+
+    def _render_compare(self, session_ids: tuple[int, ...]) -> None:
+        """Build one ``CompareEntry`` per surviving session, entirely inside the DB scope.
+
+        A missing session (deleted mid-compare) is silently dropped; fewer than two survivors
+        means there is nothing to compare and the placeholder takes over. Colors are assigned
+        AFTER survivors are known so a deleted session frees its ``theme.SERIES`` slot.
+        """
+        raw: list[tuple[Any, list[Any]]] = []
+        with session_scope(self.controller.session_factory) as db:
+            for session_id in session_ids:
+                session = repository.get_session(db, session_id)
+                if session is None:
+                    continue
+                runs = [
+                    loaded_run_from_model(row)
+                    for row in repository.session_runs(db, session_id, include_excluded=True)
+                ]
+                burr_set = repository.get_burr_set(db, session.burr_set_id)
+                grinder = repository.get_grinder(db, burr_set.grinder_id) if burr_set is not None else None
+                label = format_datetime(getattr(session, "started_at", None), fmt="%Y-%m-%d")
+                bean = str(getattr(session, "bean", None) or "").strip()
+                if bean:
+                    label = f"{label} · {bean}"
+                info = SimpleNamespace(
+                    id=int(session.id),
+                    label=label,
+                    grinder_name=str(getattr(grinder, "name", None) or EMPTY),
+                    burr_set_name=str(getattr(burr_set, "name", None) or EMPTY),
+                    target_text=format_target(session_target(session)),
+                )
+                raw.append((info, runs))
+        if len(raw) < 2:
+            self._show_placeholder()
+            return
+
+        self._compare_colors = assign_series_colors([info.id for info, _runs in raw], self._compare_colors)
+        entries = [
+            CompareEntry(
+                session_id=info.id,
+                label=info.label,
+                color=self._compare_colors[info.id],
+                runs=runs,
+                grinder_name=info.grinder_name,
+                burr_set_name=info.burr_set_name,
+                median_d50_um=median_d50(runs),
+                target_text=info.target_text,
+            )
+            for info, runs in raw
+        ]
+        self.compare_pane.set_sessions(entries)
+        self.detail_stack.setCurrentWidget(self.compare_pane)
 
     def _render_grinder(self, grinder_id: int) -> None:
         with session_scope(self.controller.session_factory) as db:

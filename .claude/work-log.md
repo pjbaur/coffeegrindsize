@@ -3321,3 +3321,325 @@ docs. No version bump / tag — that happens only after the final whole-branch r
   deleted` teardown message across all 3 runs; `ruff check .` clean; `ruff format --check` clean
   on every touched Python file; `python -c "from groundscope.qt.app import main"` imports;
   `git diff -- groundscope/analysis groundscope/core` empty (core untouched).
+
+---
+
+[2026-08-10 00:00] - Post-release housekeeping + backlog handoff
+
+### Context
+Session Cockpit redesign shipped (v3.0.0 tagged, PR #2 merged, CI green). User asked: commit
+housekeeping, then write all outstanding issues to a file usable to continue work in a new
+session.
+
+### Actions Taken
+- Deleted stale `CLAUDE_GROUNDSCOPE.md` (untracked, outdated pre-cockpit copy of `CLAUDE.md`;
+  verified content was superseded before deleting).
+- Added `CoffeeGrindSize*.png` to `.gitignore` — local sample shot stays on disk, out of git.
+  Verified the file is referenced nowhere in code/docs first.
+- Created `BACKLOG.md` (repo root): status snapshot, resume protocol, and the four deferred
+  V1 items (burr-wear drift chart with stub location in
+  `groundscope/qt/library/burr_set_pane.py`, cross-session compare, macOS packaging,
+  Continuity Camera/clipboard), plus minor hygiene notes (historical prose mentions,
+  intermittent FigureCanvasQTAgg teardown message).
+
+### Decisions
+- Gitignored the PNG rather than deleting (user's file, not mine to destroy) or committing it
+  (binary sample doesn't belong in the repo).
+- Backlog lives at repo root as `BACKLOG.md` for discoverability in a fresh session.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Pick an item from `BACKLOG.md`; recommended: burr-wear drift chart (highest user value, no
+  schema change).
+
+
+---
+
+[2026-08-10 00:00] - Burr-wear drift chart: design spec written
+
+### Context
+BACKLOG.md item 1 (burr-wear drift chart). Brainstorming skill run; design settled with user.
+
+### Actions Taken
+- Explored context: `groundscope/qt/library/burr_set_pane.py` (stub `_DRIFT_NOTICE`),
+  `groundscope/qt/widgets/trend_chart.py` (pattern), `groundscope/data/models.py`,
+  `groundscope/qt/library_view.py::_render_burr_set`.
+- User settled design questions: exact-string setting grouping (strip+casefold), per-session
+  median D50 point, session-order x-axis (not calendar time), legacy runs excluded, all
+  groups with ≥2 sessions drawn, approach A (new DriftChart widget).
+- Wrote + committed spec: `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`
+  (commit 93d5d8c8). Self-review fixed one ambiguity (legend label first-seen order).
+
+### Decisions
+- Session order over calendar time for x-axis (user choice; usage proxy for wear).
+- `set_burr_set` signature: `runs_by_session` replaces `run_counts`; counts via len().
+  Pane test edits will be logged in test-change-log as requirement change.
+- No target band on burr-set chart (targets are per-session).
+
+### Issues / Blockers
+- None.
+
+### Status
+- 🔄 In Progress (spec awaiting user review; implementation plan not yet written)
+
+### Next Steps
+- User reviews spec → invoke superpowers:writing-plans for implementation plan.
+
+### Plan Tracking
+- Brainstorming checklist tasks 1-6 complete; task 7 (user spec review) pending.
+
+---
+
+[2026-08-10 00:00] - Burr-wear drift chart: implementation plan written
+
+### Context
+Spec approved by user. writing-plans skill run.
+
+### Actions Taken
+- Wrote + committed plan: `docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md`
+  (commit 9db02773). 4 TDD tasks: aggregation helpers, DriftChart widget, pane/library_view
+  wiring (logged test edit), final verification + backlog bookkeeping.
+- Self-review: replaced described work-log step with literal template; spec coverage and
+  type consistency checked.
+
+### Decisions
+- Runs snapshotted via `loaded_run_from_model` inside DB scope (its docstring mandates this
+  for many-run queries) rather than passing detached ORM rows.
+- Expected suite after implementation: 372 (360 baseline + 12 new).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed (plan); implementation not started
+
+### Next Steps
+- Execute plan (subagent-driven or inline, user's choice).
+
+### Plan Tracking
+- Brainstorming checklist complete (tasks 1-8); plan file is the active plan.
+---
+
+[2026-08-10 14:51] - Burr-wear drift chart: implemented and shipped
+
+### Context
+Executed docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md (all 4 tasks), per the
+2026-08-10 design spec.
+
+### Actions Taken
+- Task 1: `drift_series` aggregation + 9 unit tests (`groundscope/qt/widgets/drift_chart.py`,
+  `tests/qt/test_drift_chart.py`).
+- Task 2: `DriftChart` widget + 3 offscreen widget tests (same files).
+- Task 3: pane wiring — `burr_set_pane.py` stub label → chart, `set_burr_set` takes
+  `runs_by_session`; `library_view._render_burr_set` snapshots runs via
+  `loaded_run_from_model`; `tests/qt/test_library.py` burr-set test updated (logged in
+  `.claude/test-change-log.md`).
+- Task 4: full verification; `BACKLOG.md` item 1 marked shipped.
+
+### Decisions
+- Plan's documented 360-test baseline was stale — actual baseline 362; final suite 374 (362 + 12 new), all green.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: cross-session compare overlay (BACKLOG.md item 2).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-10-burr-wear-drift-chart.md — Tasks 1-4 all checked off.
+
+---
+
+[2026-08-10 15:29] - Burr-wear drift chart: final review, merge to main
+
+### Context
+Post-implementation wrap-up for the drift chart (SDD execution finished at commit 3c8e3ca1).
+
+### Actions Taken
+- Final whole-branch review (verdict: "With fixes" — no code defects; two doc fixes required).
+- Fix wave commit 4b18d49b: plan checkboxes checked, BACKLOG resume baseline 360→374,
+  test-change-log timestamp stamped. Scoped re-review: all findings ADDRESSED.
+- Full suite re-run in worktree and again on merged main: 374 passed both times.
+- Fast-forward merged worktree-burr-wear-drift-chart into main (9db02773..4b18d49b).
+- Restored two work-log entries (spec written, plan written) that were uncommitted in the
+  main checkout when the branch forked; inserted in chronological position.
+
+### Decisions
+- Parked (cosmetic, no action): plan intro legend line reads "- [x]"; BACKLOG line 11
+  historical "360 passing" sentence describes pre-branch state.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: cross-session compare overlay (BACKLOG.md item 2).
+- main is 8 commits ahead of origin/master — push/PR when desired.
+
+[2026-08-10 16:05] - Cross-session compare overlay: design spec written
+
+### Context
+BACKLOG.md item 2. superpowers:brainstorming run (checklist tasks 1-7); dataviz skill loaded
+for series palette.
+
+### Actions Taken
+- Explored: sidebar.py (SingleSelection tree), library_view.py (read-only view / DB-free
+  panes split), trend_chart.py, session_psd_chart.py, session_pane.py, theme.py.
+- User settled: any two sessions comparable (cross-grinder OK); 2-4 sessions; all runs drawn
+  session-colored in PSD overlay; global all-or-nothing trend x-rule; no target bands;
+  approach A (new compare_charts.py widgets + compare_pane.py, existing widgets untouched).
+- Series palette #2A78D6/#EB6834/#1BAF7A/#EDA100 validated via dataviz validator on white
+  (CVD worst-adjacent 9.1, normal 22.9; aqua+yellow <3:1 contrast -> summary table is the
+  relief channel).
+- Wrote spec: docs/superpowers/specs/2026-08-10-cross-session-compare-overlay-design.md.
+- Self-review fixes: cap rule covers multi-newcomer Shift+click ranges; pane entries
+  explicitly built by LibraryView.
+
+### Decisions
+- Color follows session (session_id -> slot dict in LibraryView; lowest free slot; survivors
+  never repaint).
+- Span ribbons dropped on compare trend chart (4 ribbons unreadable; PSD shows spread).
+- New theme.SERIES constant; DriftChart migration to it explicitly out of scope.
+
+### Issues / Blockers
+- None.
+
+### Status
+- 🔄 In Progress (spec awaiting user review; implementation plan not yet written)
+
+### Next Steps
+- User reviews spec -> invoke superpowers:writing-plans.
+
+### Plan Tracking
+- Brainstorming checklist tasks 1-7 complete; task 8 (user spec review) pending.
+
+[2026-08-10 16:40] - Cross-session compare overlay: implementation plan written
+
+### Context
+Spec approved by user. writing-plans skill run.
+
+### Actions Taken
+- Wrote + committed plan: docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md.
+  6 TDD tasks: (1) theme.SERIES + pure helpers, (2) compare chart widgets, (3) ComparePane,
+  (4) sidebar multi-select, (5) LibraryView wiring + integration tests, (6) verification +
+  backlog bookkeeping.
+- Pre-plan verification: grepped _current_changed/select_node consumers — only sidebar itself
+  owns _current_changed; all external callers go through setCurrentIndex (ClearAndSelect), so
+  centralizing emission on selectionChanged is safe.
+- Self-review fixes: PSD inclusion rule matched to spec (not-excluded + valid psd_json, no
+  d50 gate — mirrors SessionPsdChart); _render_compare sketch rewritten as real (info, runs)
+  code.
+
+### Decisions
+- _current_changed removed outright (not suppressed): one emission path via selectionChanged
+  avoids double renders; keyboard/programmatic selection still flows through it.
+- New test files test_compare_charts.py / test_compare_pane.py; sidebar + library tests
+  appended to existing files (additions only, no edits to existing tests expected).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed (plan); implementation not started
+
+### Next Steps
+- Execute plan (subagent-driven or inline, user's choice).
+
+### Plan Tracking
+- Brainstorming checklist complete (tasks 1-8); plan file is the active plan.
+
+---
+
+[2026-08-11 04:15] - Cross-session compare overlay: implemented and shipped
+
+### Context
+Executed docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md (all 6 tasks),
+per the 2026-08-10 design spec.
+
+### Actions Taken
+- Task 1: theme.SERIES + pure helpers (compare_trend_points, psd_curve, median_d50,
+  assign_series_colors) in groundscope/qt/widgets/compare_charts.py + unit tests.
+- Task 2: ComparePsdChart / CompareTrendChart widgets + offscreen tests.
+- Task 3: ComparePane + CompareEntry in groundscope/qt/library/compare_pane.py + tests.
+- Task 4: sidebar ExtendedSelection, compare_requested/compare_limit_hit, 4-session cap;
+  emission centralized on selectionChanged (tests appended to test_sidebar.py).
+- Task 5: LibraryView show_compare/_render_compare wiring + integration tests.
+- Task 6: full verification; BACKLOG.md item 2 marked shipped.
+
+### Decisions
+- Task 4 hardening beyond plan text (user-approved): cap-trim now moves currentIndex off a trimmed session node; regression test uses real Ctrl+click simulation.
+- Two mechanical import-placement deviations from brief literals for ruff compliance (test_sidebar.py QItemSelectionModel import to top block; library_view.py alphabetized library import).
+- Suite totals per task: 387 / 394 / 397 / 404→405 (fix round) / 412.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Next backlog item: macOS packaging (BACKLOG.md item 3) or Continuity Camera (item 4).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md — Tasks 1-6 checked off.
+
+[2026-08-11 10:15] - Compare overlay: final review merged-state notes
+
+### Context
+Final whole-branch review (verdict: Ready to merge — Yes). Polish wave applied.
+
+### Actions Taken
+- Fixed stale `_selection` type hint in library_view.py (compare variant stores an id tuple).
+- Fixed docstring double space in sidebar.py `_selection_changed`.
+
+### Decisions
+- Known follow-up (final-review Minor, deliberately not fixed in V1): an active compare
+  collapses on any collection refresh — `MainWindow._refresh_collections` restores only the
+  single current node, so rename/new-grinder/favorite-toggle during a compare drops back to a
+  single-session pane. Spec-consistent ("a compare lives and dies with the tree selection");
+  a future multi-selection restore would need `_refresh_collections` to re-select all compared
+  session nodes.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge branch compare-overlay to main.
+
+[2026-08-11 09:35] - Compare overlay: pushed, PR opened
+
+### Context
+finishing-a-development-branch: user chose push + PR.
+
+### Actions Taken
+- Final-tree verification: 412 passed, ruff clean (re-run post-polish-commit 167cf348).
+- Pushed branch compare-overlay; opened PR #3 against master:
+  https://github.com/pjbaur/coffeegrindsize/pull/3
+- PR notes it also carries previously unpushed drift-chart commits from local main.
+
+### Decisions
+- Worktree .claude/worktrees/compare-overlay kept for PR iteration (per finishing skill).
+- Local main NOT merged — integration happens via PR.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge PR #3 when CI green; then sync local main and remove worktree.
+- Next backlog items: macOS packaging (3), Continuity Camera capture (4).

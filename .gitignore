@@ -21,3 +21,6 @@ build/
 htmlcov/
 .coverage
 .sfdx/
+
+# Local sample shots (keep on disk, out of git)
+CoffeeGrindSize*.png

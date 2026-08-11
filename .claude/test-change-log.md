@@ -1212,3 +1212,35 @@ being dropped.
 
 ### Follow-up Required
 - None.
+
+[2026-08-10 14:47] - Test Change: test_selecting_a_burr_set_shows_its_sessions_and_no_faked_drift_chart
+
+### Original Behavior
+- Asserted the burr-set pane shows the `_DRIFT_NOTICE` placeholder ("not available yet"),
+  because the V1 spec withdrew the drift chart.
+- Fails now because the drift chart is being implemented (spec
+  `docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`).
+
+### Change Made
+- Renamed to `test_selecting_a_burr_set_shows_its_sessions_and_drift_chart`; the
+  drift-notice assertion became assertions on the rendered chart (one "6.0" line across
+  both seeded sessions, 520 → 410; single-session / excluded / legacy runs dropped).
+- File: `tests/qt/test_library.py`
+
+### Justification
+- Requirement changed: the withdrawal the old test pinned down is exactly what this
+  feature removes. Session-table assertions are preserved unchanged.
+
+### Risk Assessment
+- Not masking a bug — behavior replacement, and the new assertions are strictly stronger
+  (they pin data, order, and filtering, not just a label string).
+
+### Linked Code Changes
+- `groundscope/qt/library/burr_set_pane.py`, `groundscope/qt/library_view.py`,
+  `groundscope/qt/widgets/drift_chart.py`.
+
+### Decision
+- ✅ Valid test correction
+
+### Follow-up Required
+- None.

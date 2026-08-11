@@ -1,10 +1,10 @@
-"""Library burr-set detail: the sessions recorded against one set of burrs (spec §3).
+"""Library burr-set detail: sessions list plus the burr-wear drift chart (spec §3).
 
-**No drift chart.** Spec §3 sketches a long-term burr-wear chart here and "Out of Scope (V1)"
-then withdraws it ("Burr-wear drift chart (sessions list ships; chart may be stubbed)"). This
-pane therefore ships the sessions list and *says* the chart isn't available — a placeholder
-axis drawn from whatever data happened to be to hand would be a claim about burr wear that
-nothing here computed.
+The drift chart fills the slot spec §3 sketched and "Out of Scope (V1)" withdrew: D50 at
+comparable grind settings across this burr set's sessions, so rising D50 at a repeated
+setting reads as burr wear. Semantics live in
+``docs/superpowers/specs/2026-08-10-burr-wear-drift-chart-design.md`` and
+``groundscope/qt/widgets/drift_chart.py``.
 """
 
 from __future__ import annotations
@@ -23,10 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from groundscope.qt.library._common import EMPTY, format_datetime, format_target, session_target
+from groundscope.qt.widgets.drift_chart import DriftChart
 
 _COLUMNS = ("Started", "Bean", "Target", "Runs")
-
-_DRIFT_NOTICE = "Long-term drift chart (burr wear across sessions): not available yet."
 
 
 class BurrSetDetailPane(QWidget):
@@ -59,19 +58,19 @@ class BurrSetDetailPane(QWidget):
         self.session_table.doubleClicked.connect(self._on_activated)
         layout.addWidget(self.session_table, 1)
 
-        self.drift_notice = QLabel(_DRIFT_NOTICE)
-        self.drift_notice.setObjectName("MetricTag")
-        self.drift_notice.setWordWrap(True)
-        layout.addWidget(self.drift_notice)
+        self.drift_chart = DriftChart()
+        layout.addWidget(self.drift_chart, 1)
 
-    def set_burr_set(self, burr_set: Any, sessions: Any, run_counts: dict[int, int] | None = None) -> None:
+    def set_burr_set(self, burr_set: Any, sessions: Any, runs_by_session: dict[int, Any] | None = None) -> None:
         """Render ``burr_set`` and its ``sessions`` (expected newest-first, as the repository lists them).
 
-        ``run_counts`` maps session id → run count. It is passed in rather than read off
-        ``session.runs`` so the caller can satisfy it with one aggregate query instead of this
-        pane lazy-loading a relationship per row from a detached ORM object.
+        ``runs_by_session`` maps session id → that session's runs, excluded runs included —
+        the Runs column counts them, and the drift chart filters them itself. It is passed in
+        rather than read off ``session.runs`` so the caller can fill it with one query per
+        session on an open DB session instead of this pane lazy-loading relationships from
+        detached ORM objects.
         """
-        counts = run_counts or {}
+        runs_map = runs_by_session or {}
         rows = list(sessions or [])
         self._session_ids = [int(getattr(item, "id")) for item in rows]
 
@@ -79,6 +78,7 @@ class BurrSetDetailPane(QWidget):
             self.title_label.setText(EMPTY)
             self.subtitle_label.setText("")
             self.session_table.setRowCount(0)
+            self.drift_chart.set_sessions([], {})
             return
 
         self.title_label.setText(str(getattr(burr_set, "name", None) or "Unnamed burr set"))
@@ -90,10 +90,12 @@ class BurrSetDetailPane(QWidget):
                 format_datetime(getattr(session, "started_at", None), fmt="%Y-%m-%d %H:%M"),
                 str(getattr(session, "bean", None) or "").strip() or EMPTY,
                 format_target(session_target(session)),
-                str(counts.get(int(getattr(session, "id")), 0)),
+                str(len(runs_map.get(int(getattr(session, "id")), []))),
             )
             for column, text in enumerate(values):
                 self.session_table.setItem(row, column, QTableWidgetItem(text))
+
+        self.drift_chart.set_sessions(rows, runs_map)
 
     def _on_activated(self, index: Any) -> None:
         row = index.row()

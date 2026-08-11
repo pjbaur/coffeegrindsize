@@ -23,8 +23,10 @@ command, one scripted smoke check, one branded icon.
   `Path(__file__).resolve().parents[2] / "resources" / "styles" / "groundscope.qss"`. That
   path does not survive freezing.
 - No `.icns` exists anywhere in the repo.
-- `alembic` is declared in `pyproject.toml` but never imported: no `alembic.ini`, no
-  `versions/` directory. Schema comes from SQLAlchemy `create_all`. Nothing to bundle.
+- `alembic` was declared in `pyproject.toml` but never imported: no `alembic.ini`, no
+  `versions/` directory. Schema comes from SQLAlchemy `create_all`. Removed from the
+  dependency list on 2026-08-11 (with `mako` and `markupsafe`, which it pulled in); suite
+  green at 412 afterward. Nothing to bundle, and nothing to exclude.
 - `groundscope/data/storage.py` resolves the data directory through
   `platformdirs.user_data_path`, honoring the `GROUNDSCOPE_DATA_DIR` override. The app never
   writes inside its own bundle.
@@ -33,9 +35,9 @@ command, one scripted smoke check, one branded icon.
 
 In: frozen-resource fix, spec rewrite, icon generation, build documentation, smoke script.
 
-Out, deliberately: DMG installer, Developer ID signing, notarization, a macOS CI job, deleting
-the local untracked `App/` directory (385 MB, reclaimable — the user's call, not the build's),
-and removing the unused `alembic` dependency from `pyproject.toml`.
+Out, deliberately: DMG installer, Developer ID signing, notarization, a macOS CI job, and
+deleting the local untracked `App/` directory (385 MB, reclaimable — the user's call, not the
+build's).
 
 ## Components
 
@@ -78,7 +80,7 @@ documented command above pins that.
 
 - `hiddenimports=[]`. PyInstaller ships its own PySide6 hook, which collects the required Qt
   plugins (`platforms/libqcocoa`, `styles`). `collect_submodules` only adds the addons back.
-- `excludes` covering `tkinter`, `PyQt5`, `PyQt6`, `alembic`, the unused PySide6 addon modules
+- `excludes` covering `tkinter`, `PyQt5`, `PyQt6`, the unused PySide6 addon modules
   (`QtWebEngineCore`, `Qt3D*`, `QtQuick*`, `QtCharts`, `QtMultimedia`, …) and matplotlib's
   Tk backends.
 - `datas=[]` for the stylesheet — it now rides along as package data via the module graph.

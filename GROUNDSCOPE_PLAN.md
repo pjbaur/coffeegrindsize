@@ -122,7 +122,14 @@ Rename to Groundscope, delete old tkinter code, polish.
 - [x] **G5** Update `tests/conftest.py` + remaining tests to import from `groundscope.*`
 - [x] **G6** Update window title, About dialog (preserve "Originally by Jonathan Gagné, MIT 2018"), README, `CLAUDE.md`, `IMPLEMENTATION_PLAN.md`
 - [x] **G7** Manual visual pass against mockup screenshot
-- [x] **G8** macOS `.app` packaging — replace stale `App/` with PyInstaller spec or `briefcase` config _(optional; flag as follow-up if time-boxed)_
+- [ ] **G8** macOS `.app` packaging — replace stale `App/` with PyInstaller spec or `briefcase` config _(optional; flag as follow-up if time-boxed)_
+  - **Corrected 2026-08-11 (was wrongly marked complete).** Phase G committed
+    `packaging/groundscope.spec` but never executed it, so no `.app` was ever produced or
+    verified. The committed spec also could not have worked as written: it forced the entire
+    PySide6 install in via `collect_submodules`, and `groundscope/qt/theme.py` resolved the
+    stylesheet through `Path(__file__).parents[2]`, which does not survive freezing.
+  - Resumed under `docs/superpowers/specs/2026-08-11-macos-packaging-design.md`. Re-check this
+    box only when the bundle builds and passes `packaging/smoke_bundle.sh`.
 - [x] **G9** Run tests, log, commit Phase G, tag
 
 ---

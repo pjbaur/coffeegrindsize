@@ -1,7 +1,7 @@
 """Groundscope Qt theme: palette + QSS loader."""
 
 import logging
-from pathlib import Path
+from importlib import resources
 
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
@@ -24,7 +24,26 @@ DANGER = "#9E3B2C"
 #: must pair color with a legend + table (see the compare pane).
 SERIES = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100")
 
-_QSS_PATH = Path(__file__).resolve().parents[2] / "resources" / "styles" / "groundscope.qss"
+_QSS_PACKAGE = "groundscope.resources.styles"
+_QSS_NAME = "groundscope.qss"
+
+
+def load_qss() -> str:
+    """Return the Groundscope stylesheet, or an empty string if it is missing.
+
+    Reads through ``importlib.resources`` so the lookup behaves identically in a
+    PyInstaller bundle and in a source checkout.
+
+    Missing styling must never take a user's app down, so this degrades to an
+    unstyled window and warns. ``packaging/smoke_bundle.sh`` greps for that
+    warning, which turns a packaging slip into a loud build failure instead of a
+    silently unstyled app.
+    """
+    try:
+        return resources.files(_QSS_PACKAGE).joinpath(_QSS_NAME).read_text(encoding="utf-8")
+    except (FileNotFoundError, ModuleNotFoundError, OSError):
+        logging.getLogger(__name__).warning("Groundscope QSS not found (%s/%s)", _QSS_PACKAGE, _QSS_NAME)
+        return ""
 
 
 def apply(app: QApplication) -> None:
@@ -35,7 +54,4 @@ def apply(app: QApplication) -> None:
     font.setPointSize(13)
     app.setFont(font)
 
-    if _QSS_PATH.exists():
-        app.setStyleSheet(_QSS_PATH.read_text(encoding="utf-8"))
-    else:
-        logging.getLogger(__name__).warning("Groundscope QSS not found at %s", _QSS_PATH)
+    app.setStyleSheet(load_qss())

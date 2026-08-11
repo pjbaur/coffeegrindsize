@@ -32,6 +32,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["groundscope*"]
 
+[tool.setuptools.package-data]
+"groundscope.resources.styles" = ["*.qss"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

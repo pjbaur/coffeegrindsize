@@ -774,3 +774,65 @@ def test_erase_without_cached_geometry_reports_instead_of_silently_doing_nothing
     library.drawer.erase_requested.emit(10.0, 10.0, 5.0)
 
     assert "Re-analyze" in window.statusBar().currentMessage()
+
+
+# ---------------------------------------------------------------------------
+# Cross-session compare overlay (spec 2026-08-10)
+# ---------------------------------------------------------------------------
+def test_show_compare_renders_the_compare_pane(window, seeded):
+    library = window.library_view
+    library.show_compare([seeded["older_session_id"], seeded["newest_session_id"]])
+
+    assert library.detail_stack.currentWidget() is library.compare_pane
+    assert library.compare_pane.heading.text() == "Comparing 2 sessions"
+    assert library.compare_pane.table.rowCount() == 2
+    # Kenya session row: identity, path, shot count, target text all filled in.
+    assert library.compare_pane.table.item(0, 1).text() == "2026-07-10 · Kenya"
+    assert library.compare_pane.table.item(0, 2).text() == "Niche Zero › Mazzer 63mm"
+    assert _line_count(library.compare_pane.psd_chart) > 0
+    assert _line_count(library.compare_pane.trend_chart) > 0
+
+
+def test_sidebar_compare_signal_routes_to_show_compare(window, seeded):
+    library = window.library_view
+    library.sidebar.compare_requested.emit([seeded["older_session_id"], seeded["newest_session_id"]])
+    assert library.detail_stack.currentWidget() is library.compare_pane
+
+
+def test_compare_colors_stick_to_their_sessions(window, seeded, session_factory):
+    library = window.library_view
+    with session_scope(session_factory) as db:
+        third = repository.create_session(db, seeded["burr_set_id"], bean="Colombia")
+        third_id = third.id
+
+    library.show_compare([seeded["older_session_id"], seeded["newest_session_id"]])
+    newest_color = library._compare_colors[seeded["newest_session_id"]]
+    library.show_compare([seeded["newest_session_id"], third_id])
+    assert library._compare_colors[seeded["newest_session_id"]] == newest_color
+
+
+def test_compare_with_a_missing_session_drops_it(window, seeded):
+    library = window.library_view
+    library.show_compare([seeded["older_session_id"], seeded["newest_session_id"], 999_999])
+    assert library.detail_stack.currentWidget() is library.compare_pane
+    assert library.compare_pane.table.rowCount() == 2
+
+
+def test_compare_below_two_survivors_shows_the_placeholder(window, seeded):
+    library = window.library_view
+    library.show_compare([seeded["older_session_id"], 999_999])
+    assert library.detail_stack.currentWidget() is library.placeholder_pane
+
+
+def test_refresh_rerenders_the_compare(window, seeded):
+    library = window.library_view
+    library.show_compare([seeded["older_session_id"], seeded["newest_session_id"]])
+    library.refresh()
+    assert library.detail_stack.currentWidget() is library.compare_pane
+
+
+def test_compare_limit_hit_surfaces_a_status_message(window, qtbot):
+    library = window.library_view
+    with qtbot.waitSignal(library.status_message) as blocker:
+        library.sidebar.compare_limit_hit.emit()
+    assert blocker.args == ["Compare holds up to 4 sessions."]

@@ -39,7 +39,7 @@ The frozen app cannot find `resources/styles/groundscope.qss` because `theme.py`
 - Consumes: nothing.
 - Produces: `groundscope.qt.theme.load_qss() -> str` — returns the stylesheet text, or `""` when missing. `groundscope.qt.theme.apply(app: QApplication) -> None` keeps its existing signature. Task 3's smoke script greps stderr for the literal warning text `Groundscope QSS not found`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `tests/qt/test_theme_resources.py`:
 
@@ -78,12 +78,12 @@ def test_load_qss_warns_and_degrades_when_missing(monkeypatch, caplog):
     assert "Groundscope QSS not found" in caplog.text
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_theme_resources.py -v`
 Expected: FAIL with `AttributeError: module 'groundscope.qt.theme' has no attribute 'load_qss'`.
 
-- [ ] **Step 3: Move the stylesheet and create the resource packages**
+- [x] **Step 3: Move the stylesheet and create the resource packages**
 
 ```bash
 mkdir -p groundscope/resources/styles
@@ -103,7 +103,7 @@ Create `groundscope/resources/styles/__init__.py`:
 """Qt stylesheets loaded via importlib.resources."""
 ```
 
-- [ ] **Step 4: Rewrite the loader in `groundscope/qt/theme.py`**
+- [x] **Step 4: Rewrite the loader in `groundscope/qt/theme.py`**
 
 Replace the `from pathlib import Path` import with `from importlib import resources`, delete the `_QSS_PATH` module constant, and replace the body of `apply`'s stylesheet block. The final state of the changed regions:
 
@@ -153,7 +153,7 @@ def apply(app: QApplication) -> None:
 
 Leave every color constant (`BG_APP` through `SERIES`) exactly as it is.
 
-- [ ] **Step 5: Declare the package data in `pyproject.toml`**
+- [x] **Step 5: Declare the package data in `pyproject.toml`**
 
 Add immediately after the `[tool.setuptools.packages.find]` block:
 
@@ -162,19 +162,19 @@ Add immediately after the `[tool.setuptools.packages.find]` block:
 "groundscope.resources.styles" = ["*.qss"]
 ```
 
-- [ ] **Step 6: Run the new test to verify it passes**
+- [x] **Step 6: Run the new test to verify it passes**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_theme_resources.py -v`
 Expected: PASS, 2 tests.
 
-- [ ] **Step 7: Run the full suite and lint**
+- [x] **Step 7: Run the full suite and lint**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
 Expected: `414 passed` (412 baseline + 2 new) and `All checks passed!`.
 
 If anything fails, fix the implementation — not the tests.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add groundscope/resources groundscope/qt/theme.py pyproject.toml tests/qt/test_theme_resources.py
@@ -206,7 +206,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: nothing.
 - Produces: `packaging/Groundscope.icns`, referenced by Task 3's spec as `icon="packaging/Groundscope.icns"`.
 
-- [ ] **Step 1: Write the generator**
+- [x] **Step 1: Write the generator**
 
 Create `packaging/make_icon.py`:
 
@@ -336,7 +336,7 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 2: Write the drawing tests**
+- [x] **Step 2: Write the drawing tests**
 
 `packaging/` is not an importable package, so the test loads the module by path. Create
 `tests/packaging/__init__.py` (empty) and `tests/packaging/test_make_icon.py`:
@@ -400,12 +400,12 @@ Run: `uv run --extra dev pytest tests/packaging/test_make_icon.py -v`
 Expected: FAIL — `packaging/make_icon.py` does not exist yet. Write it (Step 1 above), then this
 passes with 4 tests.
 
-- [ ] **Step 3: Run the generator**
+- [x] **Step 3: Run the generator**
 
 Run: `uv run --extra dev python packaging/make_icon.py`
 Expected: prints `wrote /…/packaging/Groundscope.icns (<N> bytes)` with a non-zero byte count.
 
-- [ ] **Step 4: Verify the output is a real icns and is reproducible**
+- [x] **Step 4: Verify the output is a real icns and is reproducible**
 
 ```bash
 file packaging/Groundscope.icns
@@ -418,12 +418,12 @@ Expected: `file` reports `Mac OS X icon`, and the two `shasum` values are identi
 
 If the hashes differ, the drawing is picking up nondeterminism — fix it before continuing rather than committing an icon that churns on every build.
 
-- [ ] **Step 5: Run the full suite and lint**
+- [x] **Step 5: Run the full suite and lint**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
 Expected: `418 passed` (412 baseline + 2 from Task 1 + 4 here) and `All checks passed!`
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add packaging/make_icon.py packaging/Groundscope.icns tests/packaging
@@ -458,7 +458,19 @@ The committed spec has never been executed. Its `hiddenimports=collect_submodule
 - Consumes: `packaging/Groundscope.icns` (Task 2); the `Groundscope QSS not found` warning string from `groundscope/qt/theme.py` (Task 1).
 - Produces: `dist/Groundscope.app`; `packaging/smoke_bundle.sh <path-to-app>` exiting 0 on success, non-zero with a diagnostic on failure.
 
-- [ ] **Step 1: Rewrite `packaging/groundscope.spec`**
+- [x] **Step 1: Rewrite `packaging/groundscope.spec`**
+
+> **Shipped differently — read `packaging/groundscope.spec` for the real thing.** Two of this
+> step's literals were wrong and were corrected during implementation:
+> - `datas=[]` / `hiddenimports=[]` shipped as `collect_data_files("groundscope")` plus
+>   `["groundscope.resources", "groundscope.resources.styles"]`. The claim below that the
+>   `.qss` "rides along as package data collected via the module graph" is **false**:
+>   `theme.py` names its package in a string and loads it via `importlib.resources`, which
+>   PyInstaller's static module graph cannot follow. With `datas=[]` the stylesheet was
+>   collected nowhere and the bundled app started unstyled.
+> - `["groundscope/__main__.py"]` shipped absolute, as `[str(ROOT / "groundscope" / "__main__.py")]`.
+>   PyInstaller resolves a relative script path against the spec file's own directory, not the
+>   build cwd, so the relative form aborted the build before analysis began.
 
 Replace the file's entire contents:
 
@@ -603,7 +615,17 @@ app = BUNDLE(
 )
 ```
 
-- [ ] **Step 2: Write the smoke script**
+- [x] **Step 2: Write the smoke script**
+
+> **Shipped differently — read `packaging/smoke_bundle.sh` for the real thing.** The
+> `STARTUP_SECONDS=20` + `sleep` design below is **vacuous** and was replaced. The bundled app
+> needs ~26s to reach MainWindow (PyInstaller's `pyi_rth_mplconfig` hook repoints
+> `MPLCONFIGDIR` at a fresh temp dir every launch, so matplotlib rebuilds its font cache each
+> run). At the 20s mark the app was still importing, so all four grep patterns matched an
+> empty log — the script printed PASS on a bundle with no stylesheet in it. The shipped
+> version polls for the SQLite file the app creates during MainWindow construction
+> (`STARTUP_TIMEOUT`, default 180), then dwells and re-checks liveness before grepping so a
+> traceback thrown after startup cannot be missed.
 
 Create `packaging/smoke_bundle.sh`:
 
@@ -695,37 +717,37 @@ printf 'Note: headless check. Cocoa rendering and visual correctness still need 
 
 Then: `chmod +x packaging/smoke_bundle.sh`
 
-- [ ] **Step 3: Build the bundle**
+- [x] **Step 3: Build the bundle**
 
 Run: `uv run --extra dev pyinstaller packaging/groundscope.spec --noconfirm`
 Expected: completes with `Building BUNDLE ... completed successfully`, producing `dist/Groundscope.app`.
 
 If the build fails on a missing module, add it to `hiddenimports` in the spec (do not re-add `collect_submodules`) and rebuild.
 
-- [ ] **Step 4: Run the smoke check**
+- [x] **Step 4: Run the smoke check**
 
 Run: `bash packaging/smoke_bundle.sh dist/Groundscope.app`
 Expected: every `ok` line, then `PASS dist/Groundscope.app (<size>)`.
 
 If it fails on `ModuleNotFoundError`, the excludes list is too aggressive — remove the named module from `EXCLUDES`, rebuild, re-run. If it fails on the QSS warning, Task 1's package-data declaration did not take effect.
 
-- [ ] **Step 5: Record the measured bundle size**
+- [x] **Step 5: Record the measured bundle size**
 
 Run: `du -sh dist/Groundscope.app`
 
 Note the number for the work-log entry in Task 4. This is an outcome to report, not a target to defend.
 
-- [ ] **Step 6: Confirm the source app and tests are unaffected**
+- [x] **Step 6: Confirm the source app and tests are unaffected**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
 Expected: `418 passed`, `All checks passed!`
 
-- [ ] **Step 7: Confirm build output is not staged**
+- [x] **Step 7: Confirm build output is not staged**
 
 Run: `git status --short`
 Expected: `dist/` and `build/` do not appear (both are already in `.gitignore`). If they do, stop and fix `.gitignore` rather than force-adding.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add packaging/groundscope.spec packaging/smoke_bundle.sh
@@ -764,7 +786,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: the measured bundle size from Task 3 Step 5; the commands from Tasks 2 and 3.
 - Produces: nothing downstream.
 
-- [ ] **Step 1: Write `packaging/README.md`**
+- [x] **Step 1: Write `packaging/README.md`**
 
 ```markdown
 # Packaging Groundscope for macOS
@@ -817,7 +839,7 @@ follow-ups, not part of this build.
   source of truth for anything here.
 ```
 
-- [ ] **Step 2: Add a pointer from the top-level `README.md`**
+- [x] **Step 2: Add a pointer from the top-level `README.md`**
 
 Add a `## Packaging` section near the end of `README.md`:
 
@@ -827,7 +849,7 @@ Add a `## Packaging` section near the end of `README.md`:
 To build an unsigned macOS `.app`, see [`packaging/README.md`](packaging/README.md).
 ```
 
-- [ ] **Step 3: Update `BACKLOG.md` item 3**
+- [x] **Step 3: Update `BACKLOG.md` item 3**
 
 Replace the body of `### 3. macOS packaging` with a shipped marker in the same style items 1 and 2 use, keeping the original text below it:
 
@@ -844,7 +866,7 @@ packaging (`pyproject.toml`, entry point `groundscope.qt.app:main`). Do **not** 
 `App/` artifacts as a source of truth. Nothing started.
 ```
 
-- [ ] **Step 4: Check off G8 in `GROUNDSCOPE_PLAN.md`**
+- [x] **Step 4: Check off G8 in `GROUNDSCOPE_PLAN.md`**
 
 Change the `- [ ] **G8**` line back to `- [x] **G8**`, and replace the second correction sub-bullet (the one beginning "Resumed under") with:
 
@@ -855,7 +877,7 @@ Change the `- [ ] **G8**` line back to `- [x] **G8**`, and replace the second co
 
 Leave the first sub-bullet (the correction record) in place — it is the history of why this was wrongly marked complete once already.
 
-- [ ] **Step 5: Update the Known Issues section of `CLAUDE.md`**
+- [x] **Step 5: Update the Known Issues section of `CLAUDE.md`**
 
 Replace:
 
@@ -870,11 +892,11 @@ with:
   code-signing and notarization are the remaining follow-up.
 ```
 
-- [ ] **Step 6: Verify the docs are accurate**
+- [x] **Step 6: Verify the docs are accurate**
 
 Re-run the three commands exactly as `packaging/README.md` prints them, from the repository root. Every one must succeed. A build doc that has not been run end-to-end is not a build doc.
 
-- [ ] **Step 7: Append the work-log entry**
+- [x] **Step 7: Append the work-log entry**
 
 Append to `.claude/work-log.md`, filling in the real measured size from Task 3 Step 5:
 
@@ -914,7 +936,7 @@ docs/superpowers/plans/2026-08-11-macos-packaging.md (Tasks 1-4).
 - GROUNDSCOPE_PLAN.md G8 — re-checked, now genuinely verified.
 ```
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add packaging/README.md README.md BACKLOG.md GROUNDSCOPE_PLAN.md CLAUDE.md .claude/work-log.md
@@ -934,8 +956,8 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 ## Done when
 
-- `uv run --extra dev pyinstaller packaging/groundscope.spec --noconfirm` produces `dist/Groundscope.app`.
-- `bash packaging/smoke_bundle.sh dist/Groundscope.app` exits 0.
-- `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` reports 418 passed.
-- `uv run --extra dev ruff check .` is clean.
-- The user has done one manual GUI pass — the one thing none of the above can prove.
+- [x] `uv run --extra dev pyinstaller packaging/groundscope.spec --noconfirm` produces `dist/Groundscope.app`. — verified, ~39s, bundle measures 144M.
+- [x] `bash packaging/smoke_bundle.sh dist/Groundscope.app` exits 0. — verified, startup ~24s. Also verified to FAIL correctly when the `.qss` is removed from the built bundle and when the app is killed after startup.
+- [x] `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q` reports 418 passed.
+- [x] `uv run --extra dev ruff check .` is clean.
+- [ ] The user has done one manual GUI pass — the one thing none of the above can prove. **Still outstanding.** It matters more than it looks: the missing-stylesheet defect was invisible to the headless check until the smoke script itself was fixed.

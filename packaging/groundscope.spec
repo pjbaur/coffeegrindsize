@@ -10,7 +10,17 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
+
 ROOT = Path.cwd()
+
+# groundscope/qt/theme.py names its stylesheet package in a *string*
+# ("groundscope.resources.styles") and reaches it through importlib.resources.
+# PyInstaller's module graph cannot see through that, so without the two
+# declarations below neither the package nor groundscope.qss is collected and
+# the bundled app silently runs unstyled.
+QSS_DATAS = collect_data_files("groundscope")
+QSS_HIDDENIMPORTS = ["groundscope.resources", "groundscope.resources.styles"]
 
 # The app imports only QtCore, QtGui and QtWidgets. PyInstaller's built-in
 # PySide6 hook collects those plus the Qt plugins they need (platforms, styles),
@@ -82,10 +92,9 @@ a = Analysis(
     [str(ROOT / "groundscope" / "__main__.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    # The stylesheet rides along as package data (groundscope/resources/styles),
-    # collected via the module graph. Nothing to list here.
-    datas=[],
-    hiddenimports=[],
+    # The stylesheet is package data reached by name at runtime; see above.
+    datas=QSS_DATAS,
+    hiddenimports=QSS_HIDDENIMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

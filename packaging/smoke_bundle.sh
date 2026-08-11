@@ -15,7 +15,10 @@ set -euo pipefail
 
 APP="${1:-dist/Groundscope.app}"
 BIN="$APP/Contents/MacOS/Groundscope"
-STARTUP_SECONDS="${STARTUP_SECONDS:-20}"
+# Generous: the bundle rebuilds matplotlib's font cache on every launch
+# (PyInstaller's mplconfig runtime hook points MPLCONFIGDIR at a fresh temp dir),
+# which alone takes ~30s before any Groundscope code runs.
+STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-180}"
 
 fail() { printf '\nFAIL: %s\n' "$1" >&2; exit 1; }
 ok() { printf '  ok  %s\n' "$1"; }
@@ -55,8 +58,29 @@ GROUNDSCOPE_DATA_DIR="$WORKDIR/data" \
     "$BIN" >"$LOG" 2>&1 &
 PID=$!
 
-printf '  ..  waiting %ss for startup\n' "$STARTUP_SECONDS"
-sleep "$STARTUP_SECONDS"
+# Wait for a POSITIVE signal that startup finished rather than a fixed sleep.
+# The app creates its SQLite file while building MainWindow, so the file
+# appearing means Groundscope got all the way through construction. A bare
+# `sleep N; kill -0` passes while the process is still stuck in imports, which
+# makes every check below vacuous - the app has not run any of its own code yet.
+DB="$WORKDIR/data/groundscope.db"
+printf '  ..  waiting up to %ss for startup to complete\n' "$STARTUP_TIMEOUT"
+waited=0
+while [ ! -f "$DB" ]; do
+    if ! kill -0 "$PID" 2>/dev/null; then
+        printf '\n--- captured output ---\n' >&2
+        cat "$LOG" >&2
+        fail "the app exited during startup"
+    fi
+    if [ "$waited" -ge "$STARTUP_TIMEOUT" ]; then
+        printf '\n--- captured output ---\n' >&2
+        cat "$LOG" >&2
+        fail "startup did not complete within ${STARTUP_TIMEOUT}s (no $DB); the app is alive but never finished building its main window"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+ok "startup completed in ~${waited}s (main window built)"
 
 if ! kill -0 "$PID" 2>/dev/null; then
     printf '\n--- captured output ---\n' >&2

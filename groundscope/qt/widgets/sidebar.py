@@ -182,7 +182,7 @@ class Sidebar(QFrame):
         """Single emission path for the tree: a compare when ≥ 2 sessions are selected, the
         familiar per-kind single-node signal otherwise.
 
-        ``_current_changed`` used to drive the panes; every route into selection —  clicks,
+        ``_current_changed`` used to drive the panes; every route into selection — clicks,
         keyboard, ``select_node``/``setCurrentIndex`` (``ClearAndSelect``) — also changes the
         selection, so handling only ``selectionChanged`` keeps one emission per user action
         instead of two.

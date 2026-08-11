@@ -3592,3 +3592,29 @@ per the 2026-08-10 design spec.
 
 ### Plan Tracking
 - docs/superpowers/plans/2026-08-10-cross-session-compare-overlay.md — Tasks 1-6 checked off.
+
+[2026-08-11 10:15] - Compare overlay: final review merged-state notes
+
+### Context
+Final whole-branch review (verdict: Ready to merge — Yes). Polish wave applied.
+
+### Actions Taken
+- Fixed stale `_selection` type hint in library_view.py (compare variant stores an id tuple).
+- Fixed docstring double space in sidebar.py `_selection_changed`.
+
+### Decisions
+- Known follow-up (final-review Minor, deliberately not fixed in V1): an active compare
+  collapses on any collection refresh — `MainWindow._refresh_collections` restores only the
+  single current node, so rename/new-grinder/favorite-toggle during a compare drops back to a
+  single-session pane. Spec-consistent ("a compare lives and dies with the tree selection");
+  a future multi-selection restore would need `_refresh_collections` to re-select all compared
+  session nodes.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge branch compare-overlay to main.

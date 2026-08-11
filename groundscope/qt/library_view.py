@@ -90,7 +90,7 @@ class LibraryView(QWidget):
     def __init__(self, controller: SessionController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
-        self._selection: tuple[str, int | None] | None = None
+        self._selection: tuple[str, int | tuple[int, ...] | None] | None = None
         self._compare_colors: dict[int, str] = {}
         # At most one run's detection geometry, for the drawer's region/erase tools. The cockpit
         # keeps a small LRU because it analyzes a stream of shots; Library only ever produces one

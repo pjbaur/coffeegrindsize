@@ -3643,3 +3643,28 @@ finishing-a-development-branch: user chose push + PR.
 ### Next Steps
 - Merge PR #3 when CI green; then sync local main and remove worktree.
 - Next backlog items: macOS packaging (3), Continuity Camera capture (4).
+
+[2026-08-11 09:55] - Compare overlay: PR merged, main synced, worktree removed
+
+### Context
+PR #3 merged on GitHub (merge commit e5ab7b2b). Post-merge cleanup.
+
+### Actions Taken
+- Fetched origin; rebased local-only gitignore chore (db21202a -> 017eff3c) onto
+  origin/master for linear history. Local main = origin/master + 1 (gitignore chore).
+- Full suite on synced main: 412 passed. 
+- Removed worktree .claude/worktrees/compare-overlay; deleted local + remote
+  compare-overlay branches.
+
+### Decisions
+- Rebase over merge for the single local chore commit (linear history).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Optionally push main's gitignore chore (017eff3c) to master.
+- Next backlog items: macOS packaging (3), Continuity Camera capture (4).

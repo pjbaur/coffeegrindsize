@@ -3618,3 +3618,28 @@ Final whole-branch review (verdict: Ready to merge — Yes). Polish wave applied
 
 ### Next Steps
 - Merge branch compare-overlay to main.
+
+[2026-08-11 09:35] - Compare overlay: pushed, PR opened
+
+### Context
+finishing-a-development-branch: user chose push + PR.
+
+### Actions Taken
+- Final-tree verification: 412 passed, ruff clean (re-run post-polish-commit 167cf348).
+- Pushed branch compare-overlay; opened PR #3 against master:
+  https://github.com/pjbaur/coffeegrindsize/pull/3
+- PR notes it also carries previously unpushed drift-chart commits from local main.
+
+### Decisions
+- Worktree .claude/worktrees/compare-overlay kept for PR iteration (per finishing skill).
+- Local main NOT merged — integration happens via PR.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge PR #3 when CI green; then sync local main and remove worktree.
+- Next backlog items: macOS packaging (3), Continuity Camera capture (4).

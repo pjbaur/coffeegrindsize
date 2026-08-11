@@ -3839,3 +3839,40 @@ code comment; **no behavior changes**, no rebuild.
 - `docs/superpowers/plans/2026-08-11-macos-packaging.md` — Tasks 1-4 complete; the
   manual GUI pass at :975 remains unchecked and is now reflected in all three markers.
 - `GROUNDSCOPE_PLAN.md` G8 — headless verification complete, GUI pass outstanding.
+
+[2026-08-11 15:15] - macOS packaging: merged to main, branch cleaned up
+
+### Context
+finishing-a-development-branch: user chose option 1 (merge locally).
+
+### Actions Taken
+- Merged macos-packaging into main as merge commit 986f905e (--no-ff, 10 commits).
+- Verified merged result: 418 passed, ruff clean.
+- Removed worktree .claude/worktrees/macos-packaging; deleted branch macos-packaging
+  (was acb01c17). SDD workspace .superpowers/sdd/2026-08-11-macos-packaging went with it —
+  git history plus the earlier work-log entries are the record now.
+- origin/master had not moved; main is now 7 ahead and NOT pushed.
+
+### Decisions
+- Local merge rather than PR (user's call). Unlike compare-overlay, this did not go through
+  GitHub, so nothing is on origin yet.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed (packaging work). Manual GUI pass still owed — see Next Steps.
+
+### Next Steps
+- **Manual GUI pass (user):** open dist/Groundscope.app, drop an image, run an analysis,
+  confirm styling. The headless smoke check cannot prove cocoa rendering, and the
+  missing-stylesheet defect shipped through a green smoke check before the script was fixed.
+  Until then, BACKLOG item 3 / G8 are marked done-with-headless-verification only.
+- Optionally push main to origin/master (7 commits ahead).
+- BACKLOG item 5 (new): cold-start cost, architecture policy, macOS CI job.
+- BACKLOG item 4: Continuity Camera capture.
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-11-macos-packaging.md — Tasks 1-4 complete; the only
+  unticked box is the manual GUI pass, deliberately left to the user.
+- GROUNDSCOPE_PLAN.md G8 — checked, qualified as headless-verified.

@@ -236,8 +236,23 @@ class MainWindow(QMainWindow):
         # carries a ``checked`` bool that would land in any parameter offered here — silently, and
         # as a perfectly valid ``int``. Callers that want a particular burr set preselected set
         # ``_selected_burr_set_id`` first (see _new_session_for_burr_set).
+        grinders = self._list_grinders_with_burr_sets()
+        if not any(grinder.burr_sets for grinder in grinders):
+            # First-run dead end: with no burr set anywhere the session dialog is two empty
+            # combos and a disabled OK, and grinder creation is otherwise reachable only from
+            # the sidebar context menu. Chain the existing creation dialogs instead. Cancel at
+            # any step aborts; anything already created stays — it is real data the user asked
+            # for, not scaffolding to roll back.
+            if not grinders:
+                if not self._new_grinder():
+                    return
+                grinders = self._list_grinders_with_burr_sets()
+            sole_grinder_id = grinders[0].id if len(grinders) == 1 else None
+            if not self._new_burr_set(sole_grinder_id):
+                return
+            grinders = self._list_grinders_with_burr_sets()
         dialog = NewSessionDialog(
-            self._list_grinders_with_burr_sets(), selected_burr_set_id=self._selected_burr_set_id, parent=self
+            grinders, selected_burr_set_id=self._selected_burr_set_id, parent=self
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -326,25 +341,28 @@ class MainWindow(QMainWindow):
         self.library_view.refresh()
         self.library_view.refresh_session_state()
 
-    def _new_grinder(self) -> None:
+    def _new_grinder(self) -> bool:
+        """Returns True iff the dialog was accepted and the grinder was created."""
         dialog = NewGrinderDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
+            return False
         values = dialog.values()
         try:
             with session_scope(self.session_factory) as session:
                 repository.create_grinder(session, values.name, notes=values.notes)
         except Exception as exc:  # noqa: BLE001
             self._show_error(str(exc))
-            return
+            return False
         self._refresh_collections()
         self.statusBar().showMessage("Grinder created")
+        return True
 
-    def _new_burr_set(self, grinder_id: int | None = None) -> None:
+    def _new_burr_set(self, grinder_id: int | None = None) -> bool:
+        """Returns True iff the dialog was accepted and the burr set was created."""
         grinders = self._list_grinders()
         dialog = NewBurrSetDialog(grinders, selected_grinder_id=grinder_id, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
+            return False
         values = dialog.values()
         try:
             with session_scope(self.session_factory) as session:
@@ -359,9 +377,10 @@ class MainWindow(QMainWindow):
                 self._selected_burr_set_id = burr_set.id
         except Exception as exc:  # noqa: BLE001
             self._show_error(str(exc))
-            return
+            return False
         self._refresh_collections()
         self.statusBar().showMessage("Burr set created")
+        return True
 
     def _select_burr_set(self, burr_set_id: int) -> None:
         self._selected_burr_set_id = burr_set_id

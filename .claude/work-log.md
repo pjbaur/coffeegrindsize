@@ -3962,3 +3962,30 @@ finishing-a-development-branch: user chose push + PR.
 
 ### Plan Tracking
 - docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — all steps ticked (in-branch).
+
+[2026-08-12 17:45] - First-run chain: PR #4 merged, main synced, worktree removed
+
+### Context
+PR #4 merged on GitHub (merge commit 955d6c7f). Post-merge cleanup.
+
+### Actions Taken
+- Fetched origin; fast-forwarded local main to origin/master (955d6c7f).
+- Full suite on synced main: 425 passed, ruff-clean tree.
+- Removed worktree .claude/worktrees/first-run-chain; deleted local + remote
+  first-run-chain branches.
+
+### Decisions
+- None (mechanical cleanup, same pattern as compare-overlay).
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- User manual GUI passes still owed: packaged app (BACKLOG item 3 note) and the new
+  first-run chain on a fresh data dir.
+- Note: dist/Groundscope.app at repo root predates this merge — rebuild before the packaged
+  pass to include the chain (two commands in packaging/README.md).
+- Remaining backlog: items 4 (Continuity Camera), 5 (packaging follow-ups).

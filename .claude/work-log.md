@@ -3901,3 +3901,64 @@ User asked whether README.md is complete and accurate; then asked to fix all fin
 ### Next Steps
 - Unchanged from previous entry: manual GUI pass of dist/Groundscope.app (user), optional
   push of main, BACKLOG items 4-5.
+
+[2026-08-12 15:30] - First-run guided chain: shipped
+
+### Context
+BACKLOG item 6. Executed docs/superpowers/plans/2026-08-12-first-run-guided-chain.md.
+
+### Actions Taken
+- _new_grinder/_new_burr_set return bool; _new_session chains New Grinder ->
+  New Burr Set -> New Session when no burr set exists anywhere.
+- tests/qt/test_first_run_chain.py: 5 tests (full chain, preselection, cancel at each
+  step, grinder-without-burr-set entry). Suite 423 passed, ruff clean.
+
+### Decisions
+- Chain triggers only when zero burr sets exist; any existing burr set leaves
+  _new_session unchanged.
+- Cancel keeps already-created entities (real data, not scaffolding).
+- Brief's preselection test had a plan bug (list_burr_sets called without its required grinder_id); fixed during implementation.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- User re-run of the packaged-app GUI pass now reaches a session on a fresh DB.
+- Remaining backlog: items 4 (Continuity Camera) and 5 (packaging follow-ups).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — Tasks 1-2 complete.
+
+[2026-08-12 17:20] - First-run guided chain: pushed, PR #4 opened
+
+### Context
+finishing-a-development-branch: user chose push + PR.
+
+### Actions Taken
+- Final-tree verification in worktree: 425 passed, ruff clean.
+- Pushed branch first-run-chain; opened PR #4 against master:
+  https://github.com/pjbaur/coffeegrindsize/pull/4
+- SDD workspace deleted (git history is the record). Worktree
+  .claude/worktrees/first-run-chain kept for PR iteration.
+
+### Decisions
+- PR over local merge (user's call; unlike the packaging branch, which merged locally).
+- Final-review fix wave (a1dd6161) folded both deferred minors in plus the no-chain guard
+  test — trigger-rule regressions now fail as a named assertion instead of a CI hang.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge PR #4 when CI green; then sync local main and remove worktree.
+- User manual pass on a fresh data dir to see the chain in the real GUI.
+- Remaining backlog: items 4 (Continuity Camera), 5 (packaging follow-ups).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — all steps ticked (in-branch).

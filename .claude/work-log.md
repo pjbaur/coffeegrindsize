@@ -3876,3 +3876,28 @@ finishing-a-development-branch: user chose option 1 (merge locally).
 - docs/superpowers/plans/2026-08-11-macos-packaging.md — Tasks 1-4 complete; the only
   unticked box is the manual GUI pass, deliberately left to the user.
 - GROUNDSCOPE_PLAN.md G8 — checked, qualified as headless-verified.
+
+[2026-08-12 08:30] - README accuracy pass
+
+### Context
+User asked whether README.md is complete and accurate; then asked to fix all findings.
+
+### Actions Taken
+- README.md fixes: "unsigned" -> "ad-hoc signed; not Developer ID signed, not notarized"
+  (was contradicting packaging/README.md after the M8 fix); setup now leads with uv
+  (pip kept as alternative); test command now the canonical
+  QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q with a why-note; deps list gains
+  SQLAlchemy + platformdirs; structure gains packaging/ + docs/; BACKLOG.md now referenced.
+
+### Decisions
+- Kept the pip path as a documented alternative rather than deleting it.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Unchanged from previous entry: manual GUI pass of dist/Groundscope.app (user), optional
+  push of main, BACKLOG items 4-5.

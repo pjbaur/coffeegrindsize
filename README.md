@@ -7,6 +7,15 @@ Qt desktop app for coffee grind particle-size analysis, built around two modes: 
 
 ## Setup
 
+The project is developed with [uv](https://docs.astral.sh/uv/) (`uv.lock` is committed; CI
+and the packaging scripts use it):
+
+```bash
+uv sync --extra dev
+```
+
+Plain pip works too:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -18,15 +27,20 @@ Requires Python 3.10+.
 ## Running
 
 ```bash
-groundscope
+uv run groundscope
 ```
+
+(or just `groundscope` in an activated venv)
 
 ## Testing
 
 ```bash
-pytest -v
-ruff check .
+QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q
+uv run --extra dev ruff check .
 ```
+
+`QT_QPA_PLATFORM=offscreen` keeps the Qt tests headless — without it they can open real
+windows on macOS.
 
 ## Modernization Status
 
@@ -41,13 +55,16 @@ ruff check .
 | 6 | Qt app foundation and UX modernization | Done |
 | G | Groundscope branding, polish, and cutover | Done |
 
-See `IMPLEMENTATION_PLAN.md` and `GROUNDSCOPE_PLAN.md` for roadmap history and active cutover work.
+See `IMPLEMENTATION_PLAN.md` and `GROUNDSCOPE_PLAN.md` for roadmap history, and
+`BACKLOG.md` for outstanding items and how to resume work.
 
 ## Project Structure
 
 ```
 groundscope/                # Core analysis, persistence, and Qt desktop app
-tests/                      # Regression and Qt tests
+tests/                      # Regression, Qt, and packaging tests
+packaging/                  # macOS .app build: PyInstaller spec, icon generator, smoke check
+docs/                       # Design specs and implementation plans
 pyproject.toml              # Build config, dependencies, tool settings
 ```
 
@@ -57,11 +74,14 @@ pyproject.toml              # Build config, dependencies, tool settings
 - matplotlib — plotting
 - Pillow (PIL) — image processing
 - pandas — data I/O
+- SQLAlchemy — collection history database (SQLite)
+- platformdirs — per-user app-data location
 - PySide6 — Qt desktop UI
 
 ## Packaging
 
-To build an unsigned macOS `.app`, see [`packaging/README.md`](packaging/README.md).
+To build a macOS `.app` (ad-hoc signed; not Developer ID signed, not notarized), see
+[`packaging/README.md`](packaging/README.md).
 
 ## License
 

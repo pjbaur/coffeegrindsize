@@ -3931,3 +3931,34 @@ BACKLOG item 6. Executed docs/superpowers/plans/2026-08-12-first-run-guided-chai
 
 ### Plan Tracking
 - docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — Tasks 1-2 complete.
+
+[2026-08-12 17:20] - First-run guided chain: pushed, PR #4 opened
+
+### Context
+finishing-a-development-branch: user chose push + PR.
+
+### Actions Taken
+- Final-tree verification in worktree: 425 passed, ruff clean.
+- Pushed branch first-run-chain; opened PR #4 against master:
+  https://github.com/pjbaur/coffeegrindsize/pull/4
+- SDD workspace deleted (git history is the record). Worktree
+  .claude/worktrees/first-run-chain kept for PR iteration.
+
+### Decisions
+- PR over local merge (user's call; unlike the packaging branch, which merged locally).
+- Final-review fix wave (a1dd6161) folded both deferred minors in plus the no-chain guard
+  test — trigger-rule regressions now fail as a named assertion instead of a CI hang.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- Merge PR #4 when CI green; then sync local main and remove worktree.
+- User manual pass on a fresh data dir to see the chain in the real GUI.
+- Remaining backlog: items 4 (Continuity Camera), 5 (packaging follow-ups).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — all steps ticked (in-branch).

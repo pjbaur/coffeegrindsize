@@ -116,14 +116,15 @@ signed (PyInstaller's default), not Developer ID signed and not notarized, so Ga
 requires right-click → Open on another Mac. Whoever picks this up replaces an existing
 signature rather than starting from an unsigned bundle.
 
-### 6. First-run empty state: guided chain to the first session
+### 6. First-run empty state: guided chain to the first session — SHIPPED 2026-08-12
+
+Done: spec `docs/superpowers/specs/2026-08-12-first-run-guided-chain-design.md`, plan `docs/superpowers/plans/2026-08-12-first-run-guided-chain.md`. Original problem text kept below for context.
 
 Found 2026-08-12 during the manual GUI pass of the packaged app: on a fresh database,
 File → New Session shows two empty combos and a disabled OK. Grinder creation lives only
 in the sidebar right-click menu (`sidebar.py:281`); nothing points a first-run user at it.
 
-Fix in progress (spec `docs/superpowers/specs/2026-08-12-first-run-guided-chain-design.md`):
-when no burr set exists anywhere, `MainWindow._new_session` chains the existing dialogs —
+When no burr set exists anywhere, `MainWindow._new_session` chains the existing dialogs —
 New Grinder → New Burr Set (grinder preselected) → New Session (burr set preselected).
 Cancel anywhere aborts; created entities stay. Any existing burr set → behavior unchanged.
 

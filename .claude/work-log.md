@@ -3901,3 +3901,33 @@ User asked whether README.md is complete and accurate; then asked to fix all fin
 ### Next Steps
 - Unchanged from previous entry: manual GUI pass of dist/Groundscope.app (user), optional
   push of main, BACKLOG items 4-5.
+
+[2026-08-12 15:30] - First-run guided chain: shipped
+
+### Context
+BACKLOG item 6. Executed docs/superpowers/plans/2026-08-12-first-run-guided-chain.md.
+
+### Actions Taken
+- _new_grinder/_new_burr_set return bool; _new_session chains New Grinder ->
+  New Burr Set -> New Session when no burr set exists anywhere.
+- tests/qt/test_first_run_chain.py: 5 tests (full chain, preselection, cancel at each
+  step, grinder-without-burr-set entry). Suite 423 passed, ruff clean.
+
+### Decisions
+- Chain triggers only when zero burr sets exist; any existing burr set leaves
+  _new_session unchanged.
+- Cancel keeps already-created entities (real data, not scaffolding).
+- Brief's preselection test had a plan bug (list_burr_sets called without its required grinder_id); fixed during implementation.
+
+### Issues / Blockers
+- None.
+
+### Status
+- ✅ Completed
+
+### Next Steps
+- User re-run of the packaged-app GUI pass now reaches a session on a fresh DB.
+- Remaining backlog: items 4 (Continuity Camera) and 5 (packaging follow-ups).
+
+### Plan Tracking
+- docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — Tasks 1-2 complete.

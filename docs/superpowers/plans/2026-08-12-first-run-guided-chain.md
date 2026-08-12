@@ -1,6 +1,6 @@
 # First-Run Guided Chain Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** On a database with no burr sets, File → New Session walks the user through New Grinder → New Burr Set → New Session instead of dead-ending on empty combos.
 
@@ -32,7 +32,7 @@
 - Consumes (all existing, unchanged): `NewGrinderDialog(parent)` / `.values() -> NewGrinderValues(name, notes)`; `NewBurrSetDialog(grinders, selected_grinder_id=..., parent=...)` / `.values() -> NewBurrSetValues(grinder_id, name, installed_at, rotation_count, notes)`; `NewSessionDialog(grinders, selected_burr_set_id=..., parent=...)`; `self._list_grinders_with_burr_sets() -> list[Grinder]` (eager-loads `burr_sets`); `self._selected_burr_set_id` (set by `_new_burr_set` on success).
 - Produces: `_new_grinder() -> bool`, `_new_burr_set(grinder_id: int | None = None) -> bool` — `True` iff the dialog was accepted **and** the create succeeded. Task 2 relies on nothing from this task beyond its completion.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/qt/test_first_run_chain.py`:
 
@@ -197,14 +197,14 @@ def test_existing_grinder_without_burr_sets_skips_the_grinder_step(window, sessi
 
 Regression coverage for "a burr set exists → no chain" already lives in the existing suite: `tests/qt/test_cockpit.py::test_new_session_menu_starts_a_session_and_switches_to_session_mode` runs `_new_session` against a DB seeded with a burr set while only `NewSessionDialog` is faked — if the chain fired there, the un-faked `NewGrinderDialog`/`NewBurrSetDialog` construction would fail the test. Do not duplicate it.
 
-- [ ] **Step 2: Run the new tests to verify they fail**
+- [x] **Step 2: Run the new tests to verify they fail**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_first_run_chain.py -v`
 Expected: the two cancel tests may already pass vacuously; the chain tests FAIL (no grinder/burr-set dialog is ever opened by `_new_session` today, so counts stay `(0, 0)` and `session` stays `None`).
 
 (Verified against the codebase: `repository.list_burr_sets(session, grinder_id)` is per-grinder — hence the sum in `_counts`; the mode assertion via `window.stack.currentIndex() == SESSION` and the `window`/`data_dir` fixtures follow `tests/qt/test_cockpit.py`; the active session lives at `session_controller.active_session`.)
 
-- [ ] **Step 3: Change the creation handlers to report success**
+- [x] **Step 3: Change the creation handlers to report success**
 
 In `groundscope/qt/main_window.py`, change `_new_grinder` and `_new_burr_set` to return `bool`. Final state:
 
@@ -253,7 +253,7 @@ In `groundscope/qt/main_window.py`, change `_new_grinder` and `_new_burr_set` to
 
 Only the signatures, the `return` statements, and the docstrings are new; every other line is the existing body. Both methods stay connected to their sidebar signals — Qt discards slot return values, so the callers need no change.
 
-- [ ] **Step 4: Add the chain to `_new_session`**
+- [x] **Step 4: Add the chain to `_new_session`**
 
 The method currently builds the dialog with an inline `self._list_grinders_with_burr_sets()` call. Hoist that into a variable and insert the pre-flight above it. Final state of the changed region (the existing method comment and everything from `if dialog.exec()` down are unchanged):
 
@@ -283,17 +283,17 @@ The method currently builds the dialog with an inline `self._list_grinders_with_
         )
 ```
 
-- [ ] **Step 5: Run the new tests to verify they pass**
+- [x] **Step 5: Run the new tests to verify they pass**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest tests/qt/test_first_run_chain.py -v`
 Expected: PASS, 5 tests.
 
-- [ ] **Step 6: Run the full suite and lint**
+- [x] **Step 6: Run the full suite and lint**
 
 Run: `QT_QPA_PLATFORM=offscreen uv run --extra dev pytest -q && uv run --extra dev ruff check .`
 Expected: `423 passed` and `All checks passed!`. If an existing test fails, fix the implementation — not the test.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add groundscope/qt/main_window.py tests/qt/test_first_run_chain.py
@@ -327,11 +327,11 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Consumes: Task 1 complete and committed.
 - Produces: nothing downstream.
 
-- [ ] **Step 1: Mark BACKLOG item 6 shipped**
+- [x] **Step 1: Mark BACKLOG item 6 shipped**
 
 In `BACKLOG.md`, change the item 6 header to `### 6. First-run empty state: guided chain to the first session — SHIPPED 2026-08-12` and replace the sentence `Fix in progress (spec ...)` with `Done: spec docs/superpowers/specs/2026-08-12-first-run-guided-chain-design.md, plan docs/superpowers/plans/2026-08-12-first-run-guided-chain.md. Original problem text kept below for context.` — keeping the rest of the item text in place, matching the house style of items 1–3.
 
-- [ ] **Step 2: Append the work-log entry**
+- [x] **Step 2: Append the work-log entry**
 
 Append to `.claude/work-log.md` (fill in the real time):
 
@@ -367,11 +367,11 @@ BACKLOG item 6. Executed docs/superpowers/plans/2026-08-12-first-run-guided-chai
 - docs/superpowers/plans/2026-08-12-first-run-guided-chain.md — Tasks 1-2 complete.
 ```
 
-- [ ] **Step 3: Tick this plan's checkboxes**
+- [x] **Step 3: Tick this plan's checkboxes**
 
-Mark every step checkbox in `docs/superpowers/plans/2026-08-12-first-run-guided-chain.md` complete (`- [ ]` → `- [x]`), per the CLAUDE.md rule that steps are marked complete in both the plan file and the work log.
+Mark every step checkbox in `docs/superpowers/plans/2026-08-12-first-run-guided-chain.md` complete (`- [x]` → `- [x]`), per the CLAUDE.md rule that steps are marked complete in both the plan file and the work log.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add BACKLOG.md .claude/work-log.md docs/superpowers/plans/2026-08-12-first-run-guided-chain.md

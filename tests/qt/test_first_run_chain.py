@@ -58,6 +58,7 @@ class _FakeNewBurrSetDialog:
 
 class _FakeNewSessionDialog:
     constructed = False
+    grinders_seen: list[Any] = []
     selected_burr_set_id_seen: Any = "unset"
 
     def __init__(self, grinders=None, *, selected_burr_set_id=None, parent=None):  # noqa: ANN001
@@ -91,6 +92,10 @@ def _fake_dialogs(monkeypatch):
         fake.constructed = False
     _FakeNewGrinderDialog.accept = True
     _FakeNewBurrSetDialog.accept = True
+    _FakeNewBurrSetDialog.grinders_seen = []
+    _FakeNewBurrSetDialog.selected_grinder_id_seen = "unset"
+    _FakeNewSessionDialog.grinders_seen = []
+    _FakeNewSessionDialog.selected_burr_set_id_seen = "unset"
     monkeypatch.setattr(module, "NewGrinderDialog", _FakeNewGrinderDialog)
     monkeypatch.setattr(module, "NewBurrSetDialog", _FakeNewBurrSetDialog)
     monkeypatch.setattr(module, "NewSessionDialog", _FakeNewSessionDialog)
@@ -154,3 +159,55 @@ def test_existing_grinder_without_burr_sets_skips_the_grinder_step(window, sessi
     assert _FakeNewBurrSetDialog.constructed
     assert _FakeNewBurrSetDialog.selected_grinder_id_seen == grinder_id
     assert _FakeNewSessionDialog.constructed
+
+
+def test_existing_burr_set_skips_the_chain_entirely(window, session_factory, _fake_dialogs):
+    """Spec's fifth case, made an explicit assertion rather than an implicit hang.
+
+    Without this test, a regression in the trigger rule (main_window.py's
+    ``if not any(grinder.burr_sets for grinder in grinders)``) surfaces only as a CI hang in
+    test_cockpit: that file fakes only ``NewSessionDialog``, so if the chain fired there the
+    real, un-faked ``NewGrinderDialog`` would be constructed and its ``exec()`` would spin a
+    dialog event loop that never returns under ``QT_QPA_PLATFORM=offscreen``. This test fakes
+    all three dialogs and asserts directly on which ones got constructed, so the same regression
+    fails fast with a named assertion instead of a 25-second timeout with no diagnostic.
+    """
+    with session_scope(session_factory) as session:
+        grinder = repository.create_grinder(session, "Niche Zero")
+        repository.create_burr_set(session, grinder.id, "Mazzer 63mm")
+
+    window._new_session()
+
+    assert not _FakeNewGrinderDialog.constructed
+    assert not _FakeNewBurrSetDialog.constructed
+    assert _FakeNewSessionDialog.constructed
+
+
+def test_multiple_grinders_none_with_burr_sets_skips_grinder_step_no_preselection(
+    window, session_factory, _fake_dialogs
+):
+    with session_scope(session_factory) as session:
+        repository.create_grinder(session, "Alpha")
+        repository.create_grinder(session, "Bravo")
+        repository.create_grinder(session, "Charlie")
+
+    window._new_session()
+
+    assert not _FakeNewGrinderDialog.constructed
+    assert _FakeNewBurrSetDialog.constructed
+    assert _FakeNewBurrSetDialog.selected_grinder_id_seen is None
+    assert [g.name for g in _FakeNewBurrSetDialog.grinders_seen] == ["Alpha", "Bravo", "Charlie"]
+    assert _FakeNewSessionDialog.constructed
+
+    with session_scope(session_factory) as session:
+        grinders = repository.list_grinders(session)
+        burr_sets = [
+            burr_set
+            for grinder in grinders
+            for burr_set in repository.list_burr_sets(session, grinder.id)
+        ]
+        assert len(burr_sets) == 1
+        created_burr_set_id = burr_sets[0].id
+
+    assert _FakeNewSessionDialog.selected_burr_set_id_seen == created_burr_set_id
+    assert window.session_controller.active_session is not None

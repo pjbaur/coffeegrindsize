@@ -1,6 +1,6 @@
 # First-Run Guided Chain Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** On a database with no burr sets, File → New Session walks the user through New Grinder → New Burr Set → New Session instead of dead-ending on empty combos.
 
@@ -369,7 +369,7 @@ BACKLOG item 6. Executed docs/superpowers/plans/2026-08-12-first-run-guided-chai
 
 - [x] **Step 3: Tick this plan's checkboxes**
 
-Mark every step checkbox in `docs/superpowers/plans/2026-08-12-first-run-guided-chain.md` complete (`- [x]` → `- [x]`), per the CLAUDE.md rule that steps are marked complete in both the plan file and the work log.
+Mark every step checkbox in `docs/superpowers/plans/2026-08-12-first-run-guided-chain.md` complete (`- [ ]` → `- [x]`), per the CLAUDE.md rule that steps are marked complete in both the plan file and the work log.
 
 - [x] **Step 4: Commit**
 
